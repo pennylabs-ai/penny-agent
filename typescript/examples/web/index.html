@@ -62,6 +62,8 @@
 const $ = (id) => document.getElementById(id);
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 let id, source, aloud = false, question = null, posts = Promise.resolve();
+/* The last thing they had seen when they began to write. A "yes" is no answer to what came later. */
+let shown, seen;
 
 /* Reports arrive in the order in which things happened. */
 const report = (event) => {
@@ -81,6 +83,8 @@ const show = (text, who) => {
 const bubbles = new Map();
 let queue = [];
 let playing;
+/* Whether the browser can speak at all. If not, what the agent says is only shown. */
+let mute = false;
 
 const play = () => {
   if (playing || queue.length === 0) return;
@@ -99,7 +103,15 @@ const play = () => {
   speech.onboundary = (e) => { at = e.charIndex; };
   playing = { next, text, heard: () => text.slice(0, at) };
   speech.onend = () => { if (playing?.text !== text) return; next.heard += text; playing = undefined; play(); };
-  speech.onerror = () => { if (playing?.text !== text) return; playing = undefined; cutAll(""); };
+  speech.onerror = () => {
+    if (playing?.text !== text) return;
+    playing = undefined;
+    mute = true;
+    show("This browser cannot speak at the moment. You can read along.", "note");
+    const all = queue;
+    queue = [];
+    for (const u of all) if (u.closed) report({ kind: "heard", turn: u.id });
+  };
   speechSynthesis.speak(speech);
 };
 
@@ -123,7 +135,8 @@ const on = {
     if (bubble) bubble.textContent += e.text;
     else bubbles.set(e.id, (bubble = show(e.text, "penny")));
     bubble.scrollIntoView({ block: "end" });
-    if (!aloud) return;
+    shown = e.id;
+    if (!aloud || mute) return;
     let u = queue.find((u) => u.id === e.id);
     if (!u) queue.push((u = { id: e.id, parts: [], heard: "", told: false, closed: false }));
     u.parts.push(e.text);
@@ -171,11 +184,15 @@ const start = () => {
   hush();
   bubbles.clear();
   question = null;
+  shown = seen = undefined;
+  mute = false;
   $("talk").replaceChildren();
   source = new EventSource(`/talk?${new URLSearchParams({ agent: $("agent").value, ...(aloud && { voice: 1 }) })}`);
   source.onmessage = ({ data }) => { const e = JSON.parse(data); on[e.kind](e); };
   source.onerror = () => { if (source.readyState !== EventSource.CLOSED) show("The connection was lost. Choose an agent to start again.", "note"); source.close(); };
 };
+
+$("text").oninput = () => { seen = $("text").value === "" ? undefined : (seen ?? shown); };
 
 $("form").onsubmit = (e) => {
   e.preventDefault();
@@ -184,7 +201,8 @@ $("form").onsubmit = (e) => {
   $("text").value = "";
   if (aloud) report({ kind: "speaking" });
   show(text, "them");
-  report({ kind: "said", text });
+  report({ kind: "said", text, ...(!aloud && { seen: seen ?? shown }) });
+  seen = undefined;
 };
 
 /* Speech in. A short pause starts an answer in silence; the final transcript releases it. */

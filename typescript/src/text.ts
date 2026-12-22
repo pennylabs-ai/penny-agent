@@ -14,16 +14,29 @@ export function plain(text: string): string {
   return out.length === 0 ? normal : out.join(" ");
 }
 
+/** The same text without line breaks or gaps, as it is said aloud. */
+export const oneLine = (text: string): string => text.replaceAll(/\s+/g, " ").trim();
+
 /** Cuts a stream of text into sentences, so that each can be spoken as soon as it is complete. */
 export class Sentences {
   #rest = "";
 
-  /** Adds text, and returns the sentences that are now certainly complete. */
+  /** Adds text, and returns the sentences that are now certainly complete. Empty lines go with the
+   * sentence that follows them. */
   push(text: string): string[] {
-    this.#rest += text;
-    const parts = [...sentences.segment(this.#rest)].map((s) => s.segment);
-    this.#rest = parts.pop() ?? "";
-    return parts;
+    const parts = [...sentences.segment(this.#rest + text)].map((s) => s.segment);
+    const last = parts.pop() ?? "";
+    const out: string[] = [];
+    let blank = "";
+    for (const part of parts) {
+      if (part.trim() === "") blank += part;
+      else {
+        out.push(blank + part);
+        blank = "";
+      }
+    }
+    this.#rest = blank + last;
+    return out;
   }
 
   /** The end of the stream: returns what is left. */

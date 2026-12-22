@@ -46,6 +46,8 @@ export const readingOf = (answer: string): core.Reading => {
 /** The schema of the note, with the names that this agent uses. */
 export function noteTool({ spec }: Agent): Request["tool"] {
   const noted = spec.facts.filter((f) => ["ask", "infer", "pick"].includes(f.how.kind)).map((f) => f.name);
+  // What the application supplies cannot be noted, but they can be asked to do what it takes.
+  const wanted = spec.facts.filter((f) => f.how.kind === "given" && f.name !== "today").map((f) => f.name);
   const lookups = spec.facts.filter((f) => f.how.kind === "run" && !f.how.work.act && !f.secret).map((f) => f.name);
   const flag = (description: string): Schema => ({ type: "boolean", description });
   const facts = (description: string): Schema => ({
@@ -65,7 +67,9 @@ export function noteTool({ spec }: Agent): Request["tool"] {
   const properties: Record<string, Schema> = {};
   if (noted.length > 0) {
     properties["facts"] = facts("What they told you, picked or corrected in their last message.");
-    properties["asked"] = { type: "array", items: { type: "string", enum: noted }, description: "The facts you have just asked them for." };
+  }
+  if (noted.length + wanted.length > 0) {
+    properties["asked"] = { type: "array", items: { type: "string", enum: [...noted, ...wanted] }, description: "The facts you have just asked them for." };
   }
   if (spec.can.length > 0) {
     properties["want"] = { type: "string", enum: spec.can, description: "Something they ask for that is not listed yet as what they want." };

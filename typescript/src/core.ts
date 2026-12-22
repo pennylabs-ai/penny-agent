@@ -582,6 +582,8 @@ export interface State {
   /** They have said something, and have not heard a word from us since. */
   readonly unanswered: boolean;
   readonly fillers: number;
+  /** How often in a row we were not heard to the end, although nobody interrupted us. */
+  readonly missed: number;
   /** Nobody is talking. Check in at this time. */
   readonly quiet: Time | null;
   /** They asked for a moment, so we leave them more time. */
@@ -598,8 +600,8 @@ export interface State {
 }
 
 /** Builds State, filling in the defaults of the core. */
-export function makeState(init: Init<State, "known" | "wants" | "runs" | "failures" | "deeds" | "asides" | "talk" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "lost" | "person" | "owed" | "unanswered" | "fillers" | "quiet" | "patient" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">): State {
-  return withDefaults<State, "known" | "wants" | "runs" | "failures" | "deeds" | "asides" | "talk" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "lost" | "person" | "owed" | "unanswered" | "fillers" | "quiet" | "patient" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">({
+export function makeState(init: Init<State, "known" | "wants" | "runs" | "failures" | "deeds" | "asides" | "talk" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "lost" | "person" | "owed" | "unanswered" | "fillers" | "missed" | "quiet" | "patient" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">): State {
+  return withDefaults<State, "known" | "wants" | "runs" | "failures" | "deeds" | "asides" | "talk" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "lost" | "person" | "owed" | "unanswered" | "fillers" | "missed" | "quiet" | "patient" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">({
     known: [],
     wants: [],
     runs: [],
@@ -623,6 +625,7 @@ export function makeState(init: Init<State, "known" | "wants" | "runs" | "failur
     owed: null,
     unanswered: false,
     fillers: 0,
+    missed: 0,
     quiet: null,
     patient: false,
     nudged: 0,
@@ -648,6 +651,8 @@ export function makeSplit(init: Init<Split, "seen" | "kept">): Split {
 export type Todo =
   /** Get this from the person, or work it out. A job for the model. */
   | { readonly kind: "ask"; readonly fact: string }
+  /** Only the application can supply it, perhaps once the person has done something. */
+  | { readonly kind: "outside"; readonly fact: string }
   /** Everything this work needs is there. */
   | { readonly kind: "start"; readonly fact: string }
   /** It is time to say this line. */
@@ -940,6 +945,11 @@ export function undisturbed(inputs: readonly Input[], known: readonly Known[]): 
   );
 }
 
+/** It was known, but something that it belongs to has changed. */
+export function lapsed(known: readonly Known[], fact: string): boolean {
+  return known.some((k) => k.fact === fact) && look(known, fact) === null;
+}
+
 export function needHolds(n: Need, known: readonly Known[]): boolean {
   const k = look(known, n.fact);
   if (k !== null) {
@@ -1115,6 +1125,18 @@ export function todoIsStart(x: Todo): boolean {
   return false;
 }
 
+/** Something that is known has to change first, or it depends on more than this conversation. */
+export function todoIsDetour(x: Todo): boolean {
+  switch (x.kind) {
+    case "fix":
+      return true;
+    case "outside":
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** What it asks for, if it is a job for the model. */
 export function todoAsks(x: Todo): string | null {
   switch (x.kind) {
@@ -1122,9 +1144,13 @@ export function todoAsks(x: Todo): string | null {
       const fact = x.fact;
       return fact;
     }
-    case "fix": {
+    case "outside": {
       const fact2 = x.fact;
       return fact2;
+    }
+    case "fix": {
+      const fact3 = x.fact;
+      return fact3;
     }
     default:
       return null;
@@ -1270,17 +1296,23 @@ export function finalStep(f: Fact, s: State): readonly Todo[] {
       return todoLine(f, s);
     case "know":
       return [];
-    case "given": {
-      return [{ kind: "stuck", fact: f.name, reason: "only the application can supply it" }];
-    }
+    case "given":
+      return [{ kind: "outside", fact: f.name }];
   }
 }
 
-/** The first way to `name` that is not hopeless, or else the first. */
+/**
+ * The first way to `name` that is open, or else the first that is not hopeless, or else the
+ * first. Nobody is asked to change what they said while another way will do.
+ */
 export function bestWay(name: string, ways: readonly (readonly Todo[])[]): readonly Todo[] {
-  const way2 = ways.find((way) => !way.some(todoIsStuck)) ?? null;
+  const way2 = ways.find((way) => !way.some((t) => todoIsStuck(t) || todoIsDetour(t))) ?? null;
   if (way2 !== null) {
     return way2;
+  }
+  const way4 = ways.find((way3) => !way3.some(todoIsStuck)) ?? null;
+  if (way4 !== null) {
+    return way4;
   }
   return (ways[0] ?? null) ?? [{ kind: "stuck", fact: name, reason: "it can never be done" }];
 }
@@ -1550,17 +1582,24 @@ export function todoDescribe(a: Agent, t: Todo): string | null {
       const fact = t.fact;
       return `You still need ${agentAboutOf(a, fact)}.`;
     }
+    case "outside": {
+      const fact2 = t.fact;
+      return `You still need ${agentAboutOf(
+        a,
+        fact2
+      )}. You cannot note it: the application supplies it. If that takes something from them, ask them to do it.`;
+    }
     case "fix": {
-      const { fact: fact2, reason } = t;
-      return `${agentAboutOf(a, fact2)} did not work out: ${reason}. Check the details with them.`;
+      const { fact: fact3, reason } = t;
+      return `${agentAboutOf(a, fact3)} did not work out: ${reason}. Check the details with them.`;
     }
     case "busy": {
-      const fact3 = t.fact;
-      return agentIsConfirm(a, fact3) ? null : `${agentAboutOf(a, fact3)} is on its way.`;
+      const fact4 = t.fact;
+      return agentIsConfirm(a, fact4) ? null : `${agentAboutOf(a, fact4)} is on its way.`;
     }
     case "stuck": {
-      const { fact: fact4, reason: reason2 } = t;
-      return `${agentAboutOf(a, fact4)} is not possible: ${reason2}.`;
+      const { fact: fact5, reason: reason2 } = t;
+      return `${agentAboutOf(a, fact5)} is not possible: ${reason2}.`;
     }
     case "start":
       return null;
@@ -1589,7 +1628,7 @@ export function questionLines(a: Agent, s: State): readonly string[] {
     !q.replied
       ? "They have not answered yet."
       : agentWantsButton(a, q.fact)
-        ? "Only the button on their screen counts as a yes. If they agreed in words, ask them to press it. The engine repeats its question."
+        ? "Only the button or key for it counts as a yes. If they agreed in words, ask them to use it. The engine repeats its question."
         : "Whether they agreed is read separately. If they did, the engine goes ahead and you are not heard. So never say that it is done. If they said something else, respond to that; the engine repeats its question."
   ];
 }
@@ -1915,17 +1954,28 @@ export function keep(
 }
 
 /**
- * What the person said has to be quoted. What must not be true for ever has to be quoted from what
- * they said last, or else old words could bring it back.
+ * What the person said has to be quoted. Unless `old` words will do, it has to be quoted from what
+ * they said last.
  */
-export function keepSaid(now: Time, f: Fact, value: Value, quote: string, s: State): State {
+export function keepSaid(
+  now: Time,
+  f: Fact,
+  value: Value,
+  quote: string,
+  old: boolean,
+  s: State
+): State {
   const fresh2 = quoted(s.talk, s.latest, quote);
-  if (fresh2 || f.lasts === null && quoted(s.talk, 0, quote)) {
+  if (fresh2 || old && quoted(s.talk, 0, quote)) {
     return keep(now, f, value, "heard", fresh2, s);
   }
   return refuse(`They did not say "${quote}" for ${f.name}.`, s);
 }
 
+/**
+ * Old words must not bring back what does not last, nor an answer that belonged to something
+ * else: another problem needs another solution.
+ */
 export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
   switch (f.how.kind) {
     case "infer": {
@@ -1938,7 +1988,7 @@ export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
       let it2: Value;
       const src2 = n.value;
       it2 = { ...src2, items: [] };
-      return keepSaid(now, f, it2, n.quote, s);
+      return keepSaid(now, f, it2, n.quote, f.lasts === null && !lapsed(s.known, f.name), s);
     }
     case "pick": {
       const list = f.how.list;
@@ -1950,7 +2000,7 @@ export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
       if (item === null) {
         return refuse(`${n.value.text} is not one of the choices for ${f.name}.`, s);
       }
-      return keepSaid(now, f, itemValue(item), n.quote, s);
+      return keepSaid(now, f, itemValue(item), n.quote, f.lasts === null, s);
     }
     default:
       return refuse(`You cannot note ${f.name}.`, s);
@@ -2073,9 +2123,17 @@ export function settled(s: State): boolean {
   return mapSome(s.thought, (t) => !thoughtHeld(t) && (t.noted || t.muted)) ?? true;
 }
 
+/**
+ * Whatever keeps us from being heard, saying it yet again does not help. We wait until they say
+ * something.
+ */
+export function unheard(s: State): boolean {
+  return 3 <= s.missed;
+}
+
 /** We may put in a word. */
 export function free(a: Agent, s: State): boolean {
-  return !s.person && !asking(a, s) && settled(s);
+  return !s.person && !asking(a, s) && settled(s) && !unheard(s);
 }
 
 /**
@@ -2476,6 +2534,7 @@ export function fresh(a: Agent, now: Time, s: State): State {
     owed: now + a.pace.first,
     unanswered: true,
     fillers: 0,
+    missed: 0,
     quiet: null,
     patient: false,
     nudged: 0,
@@ -2653,7 +2712,8 @@ export function onHeard(a: Agent, now: Time, id: number, s: State): State {
         (x2.id === id || before.some((y) => y.id === x2.id))
           ? { ...x2, hearing: "heard" }
           : x2
-      )
+      ),
+      missed: 0
     }
   );
 }
@@ -2677,7 +2737,7 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
     unanswered: s.unanswered || text === ""
   };
   const s3: State = through ? reached(a, now, { ...t2, text }, false, s2) : s2;
-  return s3.person || s3.unread ? s3 : resume(a, now, s3);
+  return s3.person || s3.unread ? s3 : resume(a, now, { ...s3, missed: s3.missed + 1 });
 }
 
 /** What work changes, unless the author says: whatever was looked up and can be seen. */
@@ -3094,7 +3154,7 @@ export function idle(a: Agent, now: Time, s: State): State {
   if (s.leaving) {
     return { ...s, over: true, out: [...s.out, { kind: "leave" }] };
   }
-  if (s.unanswered) {
+  if (s.unanswered && !unheard(s)) {
     const src = utter(
       {
         id: 0,

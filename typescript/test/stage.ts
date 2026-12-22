@@ -3,8 +3,14 @@ import { type Agent, type Clock, Conversation, type Line, type Output, type Requ
 
 /** Time that only passes when nothing else is left to do, so that tests are exact and instant. */
 export class FakeClock implements Clock {
+  readonly #rounds: number;
   #now = 1_000_000;
   #timers: { time: number; call: () => void }[] = [];
+
+  /** `rounds` is how often everything that is ready may run before time goes on. */
+  constructor(rounds = 20) {
+    this.#rounds = rounds;
+  }
 
   now = (): number => this.#now;
 
@@ -21,22 +27,22 @@ export class FakeClock implements Clock {
   /** Lets `ms` pass, one timer after another. */
   async pass(ms: number): Promise<void> {
     const end = this.#now + ms;
-    await settle();
+    await settle(this.#rounds);
     for (;;) {
       const next = this.#timers.toSorted((a, b) => a.time - b.time)[0];
       if (next === undefined || next.time > end) break;
       this.#timers = this.#timers.filter((t) => t !== next);
       this.#now = Math.max(this.#now, next.time);
       next.call();
-      await settle();
+      await settle(this.#rounds);
     }
     this.#now = end;
   }
 }
 
 /** Lets everything run that does not wait for time. */
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await new Promise<void>((done) => setImmediate(done));
+const settle = async (rounds: number): Promise<void> => {
+  for (let i = 0; i < rounds; i++) await new Promise<void>((done) => setImmediate(done));
 };
 
 export interface StageOptions {

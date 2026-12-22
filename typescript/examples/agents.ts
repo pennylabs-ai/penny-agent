@@ -12,7 +12,7 @@ export const agents: Readonly<Record<string, () => Agent>> = {
 };
 
 export function pickAgent(name = "support"): Agent {
-  const make = agents[name];
+  const make = Object.hasOwn(agents, name) ? agents[name] : undefined;
   if (make === undefined) throw new Error(`There is no agent "${name}". Try ${Object.keys(agents).join(", ")}.`);
   return make();
 }

@@ -5,6 +5,7 @@ import { act, agent, type Agent, ask, atMost, choices, either, given, infer, kno
 import { makeReceptionist } from "../examples/support.ts";
 import { makeSeller } from "../examples/sales.ts";
 import { makeTutor } from "../examples/tutor.ts";
+import { random } from "./random.ts";
 
 /*
  * Random conversations with the bare core: people who talk over everything, models that note
@@ -56,21 +57,6 @@ const agents: readonly (readonly [string, core.Agent])[] = [
   ["tutor", makeTutor().spec],
   ["patient", { ...makeReceptionist().spec, pace: { first: 4000, again: 10_000, limit: 30_000, quiet: 0, nudges: 2 } }],
 ];
-
-const random = (seed: number) => {
-  let x = seed;
-  const next = (): number => {
-    x = (x + 0x6d2b79f5) | 0;
-    let t = Math.imul(x ^ (x >>> 15), 1 | x);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    chance: (p: number) => next() < p,
-    below: (n: number) => Math.floor(next() * n),
-    one: <T>(xs: readonly T[]): T => xs[Math.floor(next() * xs.length)]!,
-  };
-};
 
 class World {
   readonly seed: number;
@@ -210,7 +196,7 @@ class World {
     if (s.over || s.person || core.audible(s)) return;
     const wakes = s.out.some((o) => o.kind === "wake");
     if (!wakes && this.a.pace.quiet > 0) this.fail("it is silent, and nothing will wake it");
-    if (!wakes && s.unanswered && !core.asking(this.a, s)) this.fail("they wait for an answer, and nothing will wake it");
+    if (!wakes && s.unanswered && !core.asking(this.a, s) && !core.unheard(s)) this.fail("they wait for an answer, and nothing will wake it");
     if (s.thought && !s.thought.finished && event.kind !== "lost" && !this.calls.has(s.thought.id)) this.fail("it waits for a call that is gone");
   }
 
@@ -355,7 +341,7 @@ test("whatever happens, the promises hold and the conversation goes on", () => {
     while (!w.s.over && w.happen(false)) if (left-- === 0) w.fail("it never comes to rest");
     if (!w.s.over) {
       if (w.a.pace.quiet > 0) w.fail("nothing can happen any more, and it has not ended");
-      if (w.s.unanswered && !core.asking(w.a, w.s)) w.fail("they wait for ever");
+      if (w.s.unanswered && !core.asking(w.a, w.s) && !core.unheard(w.s)) w.fail("they wait for ever");
     }
     acts += w.acts;
     steps += w.trace.length;

@@ -14,6 +14,8 @@ namespace Penny
 inductive Todo
   /-- Get this from the person, or work it out. A job for the model. -/
   | ask (fact : String)
+  /-- Only the application can supply it, perhaps once the person has done something. -/
+  | outside (fact : String)
   /-- Everything this work needs is there. -/
   | start (fact : String)
   /-- It is time to say this line. -/
@@ -34,9 +36,16 @@ def Todo.isStart : Todo → Bool
   | .start _ => true
   | _ => false
 
+/-- Something that is known has to change first, or it depends on more than this conversation. -/
+def Todo.isDetour : Todo → Bool
+  | .fix _ _ => true
+  | .outside _ => true
+  | _ => false
+
 /-- What it asks for, if it is a job for the model. -/
 def Todo.asks : Todo → Option String
   | .ask fact => some fact
+  | .outside fact => some fact
   | .fix fact _ => some fact
   | _ => none
 
@@ -116,13 +125,17 @@ def finalStep (f : Fact) (s : State) : List Todo :=
   | .say _ => todoLine f s
   | .confirm _ _ => todoLine f s
   | .know _ => []
-  | .given => [.stuck f.name "only the application can supply it"]
+  | .given => [.outside f.name]
 
-/-- The first way to `name` that is not hopeless, or else the first. -/
+/-- The first way to `name` that is open, or else the first that is not hopeless, or else the
+first. Nobody is asked to change what they said while another way will do. -/
 def bestWay (name : String) (ways : List (List Todo)) : List Todo :=
-  match ways.find? fun way => !way.any Todo.isStuck with
+  match ways.find? fun way => !way.any fun t => t.isStuck || t.isDetour with
   | some way => way
-  | none => ways.head?.getD [.stuck name "it can never be done"]
+  | none =>
+    match ways.find? fun way => !way.any Todo.isStuck with
+    | some way => way
+    | none => ways.head?.getD [.stuck name "it can never be done"]
 
 /-- What has to happen before `name` is known. Empty when nothing has to. `fuel` bounds the depth;
 the number of facts is always enough, because `needs` has no cycles. -/

@@ -178,7 +178,7 @@ structure Handed (a : Agent) (before : List Entry) (fact : String) (inputs : Lis
       ∧ ∀ i ∈ inputs, i.fact = yes.fact
         ∨ ∃ x ∈ covered, x.fact = i.fact ∧ x.value.data = i.value.data
   /-- What was picked is one of the choices that the application supplied. -/
-  pick : a.isAct fact = true → ∀ i ∈ inputs, ∀ f list, a.find i.fact = some f → f.how = .pick list →
+  pick : ∀ i ∈ inputs, ∀ f list, a.find i.fact = some f → f.how = .pick list →
     ∃ v, Vouched a before list v ∧ ∃ item ∈ v.items, i.value = item.value
   /-- Every earlier start of the same act has been answered, and not with "it broke". -/
   clear : a.isAct fact = true → ∀ id inputs, .did (.run id fact inputs) ∈ before →

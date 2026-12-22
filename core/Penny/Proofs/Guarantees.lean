@@ -305,13 +305,12 @@ theorem no_repeat (ok : Checked a) {events : List (Time × Event)} {before : Lis
 /-! ## 5. Choices are real -/
 
 /-- **What was picked is one of the choices that the application gave**, so a model cannot make up an
-appointment or a product that an act is then done with. -/
+appointment or a product that something is then done with. This goes for what-ifs as well. -/
 theorem picked (ok : Checked a) {events : List (Time × Event)} {before : List Entry} {fact : String}
-    {inputs : List Input} (h : Started a events before fact inputs) (act : a.isAct fact = true)
-    {i : Input} (hi : i ∈ inputs) {f : Fact} {list : String} (find : a.find i.fact = some f)
-    (how : f.how = .pick list) :
+    {inputs : List Input} (h : Started a events before fact inputs) {i : Input} (hi : i ∈ inputs)
+    {f : Fact} {list : String} (find : a.find i.fact = some f) (how : f.how = .pick list) :
     ∃ v, Vouched a before list v ∧ ∃ item ∈ v.items, i.value = item.value :=
-  (handed ok h).pick act i hi f list find how
+  (handed ok h).pick i hi f list find how
 
 /-! ## 6. It never talks over anyone -/
 

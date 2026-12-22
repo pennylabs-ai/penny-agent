@@ -1,7 +1,7 @@
 import * as core from "./core.ts";
-import { type Agent, chatPace, Choices, No, valueOf, valuesOf } from "./define.ts";
+import { type Agent, chatPace, isChoices, isNo, valueOf, valuesOf } from "./define.ts";
 import { type Model, noteTool } from "./model.ts";
-import { plain, Sentences } from "./text.ts";
+import { oneLine, plain, Sentences } from "./text.ts";
 
 /**
  * Where the words of the agent go. The output has to report back: `heard(id)` whenever everything
@@ -29,10 +29,15 @@ export interface Clock {
   at(time: number, call: () => void): () => void;
 }
 
+/** The longest that a timer can wait. A longer one would go off at once. */
+const longest = 2 ** 31 - 1;
+
+/** The time of this computer. It never goes back, even if somebody sets the clock. */
 export const systemClock: Clock = {
-  now: () => Date.now(),
+  now: () => performance.timeOrigin + performance.now(),
   at(time, call) {
-    const timer = setTimeout(call, Math.max(0, time - Date.now()));
+    // Going off too early does no harm: the core then asks to be woken again.
+    const timer = setTimeout(call, Math.min(Math.max(0, time - this.now()), longest));
     return () => clearTimeout(timer);
   },
 };
@@ -55,7 +60,7 @@ export interface ConversationOptions {
   readonly today?: string;
   /** Called after every step, for logs and live views. */
   readonly onStep?: (entry: Entry, state: core.State) => void;
-  /** Called with errors from the model and from application code. The conversation goes on. */
+  /** Called with errors from the model, the output and application code. The conversation goes on. */
   readonly onError?: (error: unknown, where: string) => void;
 }
 
@@ -86,6 +91,8 @@ export class Conversation {
   #time = 0;
   #busy = false;
   #cancelAlarm: (() => void) | undefined;
+  /** An answer that was given while the question was still being read out. */
+  #early: { readonly yes: boolean; readonly id: number } | undefined;
 
   constructor(agent: Agent, options: ConversationOptions) {
     this.id = options.id ?? crypto.randomUUID();
@@ -119,22 +126,51 @@ export class Conversation {
 
   /** The person started to talk. */
   speaking(): void {
+    this.#early = undefined; // What they say now counts, and not the key they pressed before.
     this.#take({ kind: "speaking" });
   }
 
   /** The person has probably finished; this is what they said. An answer is prepared in silence. */
   maybe(text: string): void {
+    this.#early = undefined;
     this.#take({ kind: "maybe", text, plain: plain(text) });
   }
 
   /** The person has finished. `seen` is the last utterance they had seen when they began to write. */
   said(text: string, seen?: number): void {
+    this.#early = undefined;
     this.#take({ kind: "said", text, plain: plain(text), seen: seen ?? null });
   }
 
-  /** They used a button to answer the question that was put in utterance `id`. */
-  press(yes: boolean, id: number): void {
-    this.#take({ kind: "pressed", yes, turn: id });
+  /** The utterance with the question that a button or a key would answer now, or null. It may still
+   * be on its way to them. */
+  get asking(): number | null {
+    const { question, talk } = this.#state;
+    if (question !== null) return question.turn;
+    const line = talk.findLast((t) => t.hearing === "saying" && t.line !== null);
+    return line !== undefined && core.agentIsConfirm(this.spec, line.line!) ? line.id : null;
+  }
+
+  /** They used a button or a key. A button belongs to the question in utterance `id`; a key on a
+   * phone answers whatever is being asked. If the question is still being read out, that stops, and
+   * the answer counts if they had heard all the values in it. Otherwise it is asked again. */
+  press(yes: boolean, id: number | null = this.asking): void {
+    if (id === null) return;
+    if (!this.#state.talk.some((t) => t.id === id && t.hearing === "saying")) {
+      return this.#take({ kind: "pressed", yes, turn: id });
+    }
+    this.#early = { yes, id };
+    this.#take({ kind: "speaking" });
+  }
+
+  /** Now it is certain how much of the question they had heard when they pressed. */
+  #settle(event: core.Event): void {
+    if (this.#early === undefined || (event.kind !== "heard" && event.kind !== "cut")) return;
+    const { yes, id } = this.#early;
+    if (event.id !== id) return;
+    this.#early = undefined;
+    if (this.#state.question?.turn === id) this.press(yes, id);
+    else this.said("");
   }
 
   /** All that there is of utterance `id` so far has been played or shown. */
@@ -158,7 +194,6 @@ export class Conversation {
   /** The person is gone. Nothing new is started, and an act that is under way may finish. */
   end(): void {
     this.#take({ kind: "gone" });
-    this.#closing.abort();
   }
 
   #take(event: core.Event): void {
@@ -166,7 +201,10 @@ export class Conversation {
     if (this.#busy) return;
     this.#busy = true;
     try {
-      for (let next = this.#queue.shift(); next !== undefined; next = this.#queue.shift()) this.#step(next);
+      for (let next = this.#queue.shift(); next !== undefined; next = this.#queue.shift()) {
+        this.#step(next);
+        this.#settle(next);
+      }
     } finally {
       this.#busy = false;
     }
@@ -178,9 +216,26 @@ export class Conversation {
     const entry = { time: this.#time, event };
     this.log.push(entry);
     this.#state = core.step(this.spec, entry.time, event, this.#state);
-    this.#options.onStep?.(entry, this.#state);
-    for (const effect of this.#state.out) this.#do(effect);
-    if (this.#state.over) this.#cancelAlarm?.();
+    this.#try("reporting a step", () => this.#options.onStep?.(entry, this.#state));
+    for (const effect of this.#state.out) {
+      const done = this.#try("using the output", () => this.#do(effect));
+      if (!done && effect.kind === "say") this.cut(effect.id, "");
+    }
+    if (this.#state.over) {
+      this.#cancelAlarm?.();
+      this.#closing.abort();
+    }
+  }
+
+  /** Code that is not ours must not stop the rest of a step. */
+  #try(where: string, call: () => void): boolean {
+    try {
+      call();
+      return true;
+    } catch (error) {
+      this.#fail(error, where);
+      return false;
+    }
   }
 
   #do(effect: core.Effect): void {
@@ -277,21 +332,29 @@ export class Conversation {
       if (act && result === undefined) return { kind: "ok", value: valueOf(true) };
       if (act && (result === null || result === false)) return { kind: "no", reason: "it did not work" };
       if (result === undefined || result === null) return { kind: "no", reason: "nothing was found" };
-      if (typeof result === "object" && !(result instanceof Choices) && !work.text && this.#aloud.has(fact)) {
+      if (typeof result === "object" && !isChoices(result) && !work.text && this.#aloud.has(fact)) {
         this.#fail(new Error(`${fact} is said aloud, so it needs a \`text\``), `running ${fact}`);
       }
       return { kind: "ok", value: valueOf(result, work.text) };
     } catch (error) {
-      if (error instanceof No) return { kind: "no", reason: error.reason };
-      this.#fail(error, `running ${fact}`);
+      if (isNo(error)) return { kind: "no", reason: error.reason };
+      if (this.#act(fact) || !this.#closing.signal.aborted) this.#fail(error, `running ${fact}`);
       return { kind: "broke", reason: "something went wrong" };
     }
   }
 
+  #act(fact: string): boolean {
+    return core.agentIsAct(this.spec, fact);
+  }
+
   #fail(error: unknown, where: string): void {
     const { onError } = this.#options;
-    if (onError) onError(error, where);
-    else console.error(`penny: error while ${where}:`, error);
+    try {
+      if (onError) return onError(error, where);
+    } catch (another) {
+      console.error("penny: error in onError:", another);
+    }
+    console.error(`penny: error while ${where}:`, error);
   }
 }
 
@@ -326,8 +389,12 @@ export function notesOf(agent: Agent, input: unknown): core.Notes {
       const written = textOf(note["value"]);
       const quote = plain(textOf(note["quote"]));
       const made = agent.makers.get(fact)?.made;
-      if (made?.how !== "ask") {
-        return [{ fact, value: core.makeValue({ data: "", text: written.trim() }), quote }];
+      if (made === undefined) {
+        faults.push(`There is nothing called "${fact}" to note.`);
+        return [];
+      }
+      if (made.how !== "ask") {
+        return [{ fact, value: core.makeValue({ data: "", text: oneLine(written) }), quote }];
       }
       const read = made.kind.read(written);
       if (read !== undefined) {

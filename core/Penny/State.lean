@@ -278,6 +278,8 @@ structure State where
   /-- They have said something, and have not heard a word from us since. -/
   unanswered : Bool := false
   fillers : Nat := 0
+  /-- How often in a row we were not heard to the end, although nobody interrupted us. -/
+  missed : Nat := 0
   /-- Nobody is talking. Check in at this time. -/
   quiet : Option Time := none
   /-- They asked for a moment, so we leave them more time. -/
@@ -334,6 +336,10 @@ def undisturbed (inputs : List Input) (known : List Known) : Bool :=
     match look known i.fact with
     | some k => k.value.data == i.value.data
     | none => true
+
+/-- It was known, but something that it belongs to has changed. -/
+def lapsed (known : List Known) (fact : String) : Bool :=
+  (known.any fun k => k.fact == fact) && (look known fact).isNone
 
 /-! ## Needs -/
 

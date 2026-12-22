@@ -382,14 +382,14 @@ theorem onPressed_changes (yes : Bool) (turn : Nat) (s : State) :
 /-- What they have heard of what we said. The changes are put in the order in which they matter: what
 follows from it first, while it is still the turn that was on its way. -/
 theorem reached_changes (t : Turn) (text : String) (all : Bool) (s : State) (ts receipts : List Turn)
-    (unanswered : Bool) (first : s.out = []) (mem : t ∈ s.talk) (saying : t.hearing = .saying)
+    (unanswered : Bool) (missed : Nat) (first : s.out = []) (mem : t ∈ s.talk) (saying : t.hearing = .saying)
     (event : (e = .heard t.id ∧ text = t.text ∧ all = true)
       ∨ (e = .cut t.id text ∧ Text.has text t.core = true ∧ all = false))
     (old : ∀ x ∈ ts, x.hearing = .saying → x.line = none ∨ x ∈ s.talk) :
     Changes a e 0 s (reached a now { t with text := text } all
-      { s with talk := ts, receipts := receipts, unanswered := unanswered }) := by
+      { s with talk := ts, receipts := receipts, unanswered := unanswered, missed := missed }) := by
   have moved : Changes a e 0 s
-      { s with talk := ts, receipts := receipts, unanswered := unanswered } :=
+      { s with talk := ts, receipts := receipts, unanswered := unanswered, missed := missed } :=
     .then_ (.one (.talk s ts old)) (.same {})
   unfold reached
   dsimp only
@@ -448,7 +448,7 @@ theorem onHeard_changes (id : Nat) (s : State) (first : s.out = []) :
   · rename_i t found
     obtain ⟨mem, same, saying⟩ := saying_find found
     subst same
-    refine reached_changes t t.text true s _ s.receipts s.unanswered first mem saying
+    refine reached_changes t t.text true s _ s.receipts s.unanswered 0 first mem saying
       (.inl ⟨rfl, rfl, rfl⟩) ?_
     intro x hx still
     obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
@@ -491,15 +491,16 @@ theorem onCut_changes (id : Nat) (text : String) (s : State) (first : s.out = []
         else { s with talk := ts, receipts := receipts, unanswered := s.unanswered || text.isEmpty }) := by
       split
       · rename_i through
-        exact reached_changes t text false s ts receipts _ first mem saying
+        exact reached_changes t text false s ts receipts _ s.missed first mem saying
           (.inr ⟨rfl, through, rfl⟩) old
       · exact .then_ (.one (.talk s ts old)) (.same {})
     have on : ∀ v : State, Changes a (.cut t.id text) 0 s v → Changes a (.cut t.id text) 0 s
-        (if (v.person || v.unread) = true then v else resume a now v) := by
+        (if (v.person || v.unread) = true then v
+          else resume a now { v with missed := v.missed + 1 }) := by
       intro v h
       split
       · exact h
-      · exact .then_ h (resume_changes v)
+      · exact .then_ h (.then_ (.same {}) (resume_changes _))
     exact on _ got
 
 /-- An answer of application code ends its run. -/

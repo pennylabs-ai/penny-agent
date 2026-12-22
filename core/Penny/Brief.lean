@@ -110,6 +110,9 @@ def Agent.aboutOf (a : Agent) (fact : String) : String :=
 def Todo.describe (a : Agent) (t : Todo) : Option String :=
   match t with
   | .ask fact => some ("You still need " ++ a.aboutOf fact ++ ".")
+  | .outside fact =>
+    some ("You still need " ++ a.aboutOf fact
+      ++ ". You cannot note it: the application supplies it. If that takes something from them, ask them to do it.")
   | .fix fact reason =>
     some (a.aboutOf fact ++ " did not work out: " ++ reason ++ ". Check the details with them.")
   | .busy fact => if a.isConfirm fact then none else some (a.aboutOf fact ++ " is on its way.")
@@ -129,7 +132,7 @@ def questionLines (a : Agent) (s : State) : List String :=
     ["The engine asked them: \"" ++ q.text ++ "\"",
      if !q.replied then "They have not answered yet."
      else if a.wantsButton q.fact then
-       "Only the button on their screen counts as a yes. If they agreed in words, ask them to press it. The engine repeats its question."
+       "Only the button or key for it counts as a yes. If they agreed in words, ask them to use it. The engine repeats its question."
      else
        "Whether they agreed is read separately. If they did, the engine goes ahead and you are not heard. So never say that it is done. If they said something else, respond to that; the engine repeats its question."]
 

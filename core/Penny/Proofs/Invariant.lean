@@ -81,6 +81,17 @@ theorem Holds.learn {log : List Entry} {s : State} (h : Holds a log s) {k : Know
   started := h.started
   past := h.past
 
+/-- A choice is one that the application supplied. -/
+theorem Holds.chosen (ok : Checked a) {log : List Entry} {s : State} (h : Holds a log s) {f : Fact}
+    (mem : f ∈ a.facts) {list : String} (how : f.how = .pick list) {value : Value}
+    (offered : ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, value = item.value) :
+    ∃ v, Vouched a log list v ∧ ∃ item ∈ v.items, value = item.value := by
+  obtain ⟨x, hx, same, item, choice, value⟩ := offered
+  refine ⟨x.value, ?_, item, choice, value⟩
+  have backed := h.known x hx
+  obtain ⟨g, found, shut, plain⟩ := ok.supplied mem how
+  exact same ▸ backed.sure (backed.closed g (by rw [same]; exact found) shut plain)
+
 /-- What the engine learns, other than by a yes, has the evidence it needs. -/
 theorem origin_backed (ok : Checked a) {s : State} {k : Known} (h : Holds a (during before e s) s)
     (origin : Origin a e s k) : Backed a (during before e s) k := by
@@ -99,11 +110,7 @@ theorem origin_backed (ok : Checked a) {s : State} {k : Known} (h : Holds a (dur
       unfold Fact.confirms at confirm
       split at opens <;> simp_all
     · rw [find] at find'; cases find'
-      obtain ⟨x, hx, same, item, choice, value⟩ := offered list how
-      refine ⟨x.value, ?_, item, choice, value⟩
-      have backed := h.known x hx
-      obtain ⟨g, found, shut, plain⟩ := ok.supplied mem how
-      exact same ▸ backed.sure (backed.closed g (by rw [same]; exact found) shut plain)
+      exact h.chosen ok mem how (offered list how)
     · rw [find] at find'; cases find'
       rw [opens] at closed; cases closed
   | found r mem name first event real f how work trust =>
@@ -161,20 +168,23 @@ theorem granted_backed {log : List Entry} {s : State} {q : Question} {k : Known}
     simp [Fact.confirms, how] at plain
 
 /-- What application code is handed is justified by the log. -/
-theorem launch_handed {s : State} {f : Fact} {inputs : List Input} {log : List Entry}
+theorem launch_handed (ok : Checked a) {s : State} {f : Fact} {inputs : List Input} {log : List Entry}
     (h : Holds a log s) (find : a.find f.name = some f)
     (met : f.metBy inputs = true)
-    (real : ∀ i ∈ inputs, i.trust = .verified →
-      ∃ k ∈ s.known, k.fact = i.fact ∧ k.value = i.value ∧ k.trust = .verified)
+    (real : ∀ i ∈ inputs, ∃ k, (k ∈ s.known ∨ Supposed a s k)
+      ∧ k.fact = i.fact ∧ k.value = i.value ∧ k.trust = i.trust)
     (acts : f.acts = true → inputs = agreed a s.known (f.gather s.known)
       ∧ (∀ x ∈ s.runs, x.fact = f.name → x.aside = true ∨ x.late = true)
       ∧ ∀ x ∈ s.failures, x.fact = f.name → x.broke = false) :
     Handed a log f.name inputs where
   met := ⟨f, find, met⟩
   sure i hi verified := by
-    obtain ⟨k, hk, fact, value, trust⟩ := real i hi verified
+    obtain ⟨k, hk, fact, value, trust⟩ := real i hi
+    rw [verified] at trust
     rw [← fact, ← value]
-    exact (h.known k hk).sure trust
+    rcases hk with hk | supposed
+    · exact (h.known k hk).sure trust
+    · exact absurd trust supposed.low
   yes act yes hy confirm := by
     rw [isAct_of find] at act
     obtain ⟨rfl, _⟩ := acts act
@@ -191,12 +201,15 @@ theorem launch_handed {s : State} {f : Fact} {inputs : List Input} {log : List E
       rw [name, this] at found
       cases found
       rw [← value, same]
-  pick act i hi g list find' how := by
-    rw [isAct_of find] at act
-    obtain ⟨rfl, _⟩ := acts act
-    obtain ⟨k, hk, _, fact, value, _⟩ := mem_gather (agreed_sub hi)
+  pick i hi g list find' how := by
+    obtain ⟨k, hk, fact, value, _⟩ := real i hi
     rw [← value]
-    exact (h.known k hk).pick g list (by rw [fact]; exact find') how
+    rcases hk with hk | supposed
+    · exact (h.known k hk).pick g list (by rw [fact]; exact find') how
+    · obtain ⟨f', mem, name, offered⟩ := supposed.offered
+      have : a.find i.fact = some f' := by rw [← fact, name]; exact ok.unique mem
+      rw [this] at find'; cases find'
+      exact h.chosen ok mem how (offered list how)
   clear act id inputs' mem := by
     have act' := act
     rw [isAct_of find] at act
@@ -326,7 +339,7 @@ theorem change_holds (ok : Checked a) {n : Nat} {s t : State}
     exact h.less old (fun q hq => ⟨q, hq, {}⟩)
       (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
   | launch _ f r known find id name new met real acts looks =>
-    have g := launch_handed h find met real fun act => ⟨(acts act).2.1, (acts act).2.2.2⟩
+    have g := launch_handed ok h find met real fun act => ⟨(acts act).2.1, (acts act).2.2.2⟩
     exact launch_holds h g find id name new (fun act => (acts act).1) fun k hk => by
       cases act : f.acts with
       | true =>

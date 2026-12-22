@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run --silent build",
     "check": "npm run --silent docs && tsc --noEmit",
     "docs": "node test/docs.ts",
     "test": "node --test \"test/**/*.test.ts\"",

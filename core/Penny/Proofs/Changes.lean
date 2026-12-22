@@ -81,6 +81,14 @@ inductive Origin (a : Agent) (e : Event) (s : State) (k : Known) : Prop
   | given (f : Fact) (found : a.find k.fact = some f) (how : f.how = .given)
       (event : e = .told k.fact (some k.value)) (trust : k.trust = .verified)
 
+/-- An entry that was only supposed, for a what-if. It is no better than one that was noted: it does
+not pass for verified, and if it was picked, then it is one of the choices. -/
+structure Supposed (a : Agent) (s : State) (k : Known) : Prop where
+  low : k.trust ≠ .verified
+  plain : k.value.items = []
+  offered : ∃ f ∈ a.facts, k.fact = f.name ∧ ∀ list, f.how = .pick list →
+    ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, k.value = item.value
+
 /-- A change, and how many times a yes of the person was taken in by it. -/
 inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   | other {s t : State} (same : Same s t) : Change a e 0 s t
@@ -105,13 +113,13 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   | talk (s : State) (ts : List Turn)
       (old : ∀ t ∈ ts, t.hearing = .saying → t.line = none ∨ t ∈ s.talk) :
       Change a e 0 s { s with talk := ts }
-  /-- Application code is started, with values that meet all its needs. If one is only supposed, it is
-  not passed off as verified. If the code changes something, then these are all values that we know,
+  /-- Application code is started, with values that meet all its needs. Each of them is known, or
+  supposed for a what-if. If the code changes something, then these are all values that we know,
   a yes among them is used up, and no earlier start of it is still open. -/
   | launch (s : State) (f : Fact) (r : Run) (known : List Known) (found : a.find f.name = some f)
       (id : r.id = s.nextId) (name : r.fact = f.name) (new : r.late = false) (met : f.metBy r.inputs = true)
-      (real : ∀ i ∈ r.inputs, i.trust = .verified →
-        ∃ k ∈ s.known, k.fact = i.fact ∧ k.value = i.value ∧ k.trust = .verified)
+      (real : ∀ i ∈ r.inputs, ∃ k, (k ∈ s.known ∨ Supposed a s k)
+        ∧ k.fact = i.fact ∧ k.value = i.value ∧ k.trust = i.trust)
       (acts : f.acts = true →
         r.aside = false ∧ r.inputs = agreed a s.known (f.gather s.known)
         ∧ known = forget s.known ((r.inputs.filter fun i => a.isConfirm i.fact).map fun i => i.fact)

@@ -5,7 +5,8 @@ import type { Conversation, Output } from "./conversation.ts";
 export interface Mouth {
   /**
    * Speaks the text, and resolves with the part that was really heard: all of it, or less if
-   * `signal` stopped it. When in doubt, return less. Work is only done on what was surely heard.
+   * `signal` stopped it or something else went wrong. When in doubt, return less. Work is only done
+   * on what was surely heard.
    */
   speak(text: string, signal: AbortSignal): Promise<string>;
 }
@@ -17,6 +18,9 @@ export interface VoiceHooks extends Pick<Output, "handoff" | "leave"> {
 
 /** The pace of a phone call, where every second of silence counts. */
 export const voicePace: core.Pace = { first: 800, again: 6000, limit: 15_000, quiet: 9000, nudges: 2 };
+
+/** Spaces make no sound, so nobody needs to give them back exactly. */
+const size = (text: string): number => text.replaceAll(/\s+/g, "").length;
 
 /**
  * Plays a conversation aloud. The ears are up to you: call `speaking`, `maybe` and `said` on the
@@ -105,7 +109,10 @@ export class Voice implements Output {
     this.#playing = undefined;
     this.#queue.shift();
     this.#heard.set(id, (this.#heard.get(id) ?? "") + heard);
-    if (playing.signal.aborted) this.#stopped(id);
+    if (playing.signal.aborted || size(heard) < size(text)) {
+      this.#queue = this.#queue.filter((next) => next.id !== id);
+      this.#stopped(id);
+    }
     else if (!this.#queue.some((next) => next.id === id)) {
       if (this.#closed.has(id)) this.#forget(id);
       this.#conversation?.heard(id);

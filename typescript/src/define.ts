@@ -1,5 +1,6 @@
 import * as core from "./core.ts";
 import { type Kind, text as anything } from "./kinds.ts";
+import { oneLine } from "./text.ts";
 
 /*
  * The configuration language. Everything an agent can know or do is a fact, made by one of the
@@ -68,8 +69,20 @@ export type Plain<T> = 0 extends 1 & T
             ? { readonly [K in keyof T]: Plain<T[K]> }
             : T;
 
+/* An application can end up with two copies of this package. So these are not recognised by their
+class, which each copy has for itself, but by a mark that all copies share. */
+const mark: unique symbol = Symbol.for("penny-agent.mark");
+const marked = (x: unknown, as: string): boolean =>
+  typeof x === "object" && x !== null && mark in x && x[mark] === as;
+
+/** @internal */
+export const isNo = (x: unknown): x is No => marked(x, "no");
+/** @internal */
+export const isChoices = (x: unknown): x is Choices<unknown> => marked(x, "choices");
+
 /** @internal */
 export class No {
+  readonly [mark] = "no";
   readonly reason: string;
   constructor(reason: string) {
     this.reason = reason;
@@ -85,15 +98,18 @@ export const no = (reason: string): never => {
 
 /** A list to pick from. */
 export class Choices<T> {
+  /** @internal */
+  readonly [mark] = "choices";
   readonly items: readonly { readonly value: T; readonly text: string }[];
   constructor(items: readonly { readonly value: T; readonly text: string }[]) {
     this.items = items;
   }
 }
 
-/** A list for `pick` to pick from. `text` is what is said aloud and shown to the model. */
+/** A list for `pick` to pick from. `text` is what is said aloud and shown to the model. No two may
+ * read the same: add what tells them apart, like the last digits of an account. */
 export const choices = <T>(items: readonly T[], text: (item: T) => string): Choices<T> =>
-  new Choices(items.map((value) => ({ value, text: text(value).trim() })));
+  new Choices(items.map((value) => ({ value, text: oneLine(text(value)) })));
 
 /** What `do` receives besides the values. */
 export interface Call {
@@ -158,7 +174,7 @@ export function ask(about: string): Fact<string>;
 export function ask<T, N extends Needs = {}>(
   about: string,
   options: Limits<N> & { readonly as: Kind<T> },
-): Fact<T>;
+): Fact<Plain<T>>;
 export function ask<N extends Needs = {}>(about: string, options: Limits<N>): Fact<string>;
 export function ask(about: string, options: Limits<any> & { as?: Kind<unknown> } = {}): Fact<any> {
   return fact(about, { how: "ask", kind: options.as ?? anything, guess: false }, options);
@@ -170,7 +186,7 @@ export function infer(about: string): Fact<string>;
 export function infer<T, N extends Needs = {}>(
   about: string,
   options: Limits<N> & { readonly as: Kind<T> },
-): Fact<T>;
+): Fact<Plain<T>>;
 export function infer<N extends Needs = {}>(about: string, options: Limits<N>): Fact<string>;
 export function infer(about: string, options: Limits<any> & { as?: Kind<unknown> } = {}): Fact<any> {
   return fact(about, { how: "ask", kind: options.as ?? anything, guess: true }, options);
@@ -242,7 +258,7 @@ export function know<N extends Needs = {}>(
 }
 
 /** Your application supplies it, like the customer who is signed in. */
-export const given = <T>(about: string, options: Pick<Limits<{}>, "lasts" | "secret"> = {}): Fact<T> =>
+export const given = <T>(about: string, options: Pick<Limits<{}>, "lasts" | "secret"> = {}): Fact<Plain<T>> =>
   fact(about, { how: "given" }, options);
 
 /*
@@ -464,18 +480,22 @@ function lineOf(template: string, needs: Needs): core.Line {
 
 /* Turning application values into core values and back. */
 
-export const encode = (value: unknown): string => JSON.stringify(value) ?? "null";
+export const encode = (value: unknown): string => {
+  if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${value} is not a number that can be kept`);
+  return JSON.stringify(value) ?? "null";
+};
 
-/** Numbers are compared in ten-thousandths, so that 0.1 + 0.2 is no surprise. */
+/** Numbers are compared to four decimals, so that 0.1 + 0.2 is no surprise. What is too large for
+ * that meets no limit. */
 const fixed = (value: unknown): number | null => {
   if (typeof value !== "number") return null;
   const scaled = Math.round(value * 10_000);
-  return Number.isSafeInteger(scaled) && scaled / 10_000 === value ? scaled : null;
+  return Number.isSafeInteger(scaled) ? scaled : null;
 };
 
 const limitOf = (limit: number): number => {
   const scaled = fixed(limit);
-  if (scaled === null) throw new Error(`penny: ${limit} cannot be a limit; use at most four decimals`);
+  if (scaled === null || scaled / 10_000 !== limit) throw new Error(`penny: ${limit} cannot be a limit; use at most four decimals`);
   return scaled;
 };
 
@@ -491,11 +511,11 @@ const listed = "penny:choices";
 
 /** @internal */
 export function valueOf(value: unknown, text?: (value: any) => string): core.Value {
-  if (value instanceof Choices) {
+  if (isChoices(value)) {
     const items = value.items.map((i) => ({ data: encode(i.value), text: i.text, number: fixed(i.value) }));
-    if (new Set(items.map((i) => i.text)).size < items.length || items.some((i) => i.text === "")) {
-      throw new Error("two choices read the same, or one has no text, so nobody could tell them apart");
-    }
+    if (items.some((i) => i.text === "")) throw new Error("a choice has no text, so nobody could pick it");
+    const twice = items.find((x, i) => items.findIndex((y) => y.text === x.text) < i);
+    if (twice) throw new Error(`two choices read "${twice.text}", so nobody could tell them apart; add what does`);
     const all = items.length === 0 ? "none" : items.map((i) => i.text).join(", ");
     return { data: encode({ [listed]: value.items }), text: text ? text(value) : all, number: null, items };
   }

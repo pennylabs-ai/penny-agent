@@ -29,5 +29,9 @@ jobs:
       - run: ./check.sh
       - name: Generated files are up to date
         run: git diff --exit-code
-      - run: npm run build
+      - name: The built package can be imported
+        run: |
+          npm run build
+          node --input-type=module -e 'const { agent } = await import("penny-agent"); agent({ role: "x" });
+            await import("penny-agent/claude"); await import("penny-agent/openai");'
         working-directory: typescript

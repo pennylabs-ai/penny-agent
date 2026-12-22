@@ -91,12 +91,13 @@ These are theorems in Lean, about any agent that passes the start-up check and a
 wrong or manipulated, a person who lies, replies that come late or twice.
 
 - **Gate.** Your code runs only when every need is met, by exactly the values that it is handed.
-- **Consent.** An act that needs a yes has one. The question was said and heard, they agreed, and every value the act is
-  handed was in the question.
-- **One yes, one act.** No yes is used twice.
+- **Consent.** An act that needs a yes has one. The question was said and heard, they agreed, and the yes is good for
+  exactly the values that the act is handed.
+- **One yes, one act.** There are never more acts started on a yes than there were yeses.
 - **No blind repeats.** If an act may have happened, because it failed halfway or timed out, it is not started again.
 - **Real choices.** What was picked is one of the items your code offered.
-- **Secrets.** The prompt is the same whatever the secret values are, and whatever is in reference text that is locked.
+- **Secrets.** What the model is shown does not depend on the text of a secret value, nor on reference text that is
+  locked. It can learn that a secret is known, and whether it met a condition.
 - **Turn-taking.** Once somebody starts to speak, nothing is said until they have finished. Not even a filler.
 
 What a proof like this does not cover matters just as much. The model's free speech can still be wrong. Whether spoken
@@ -142,8 +143,8 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 npm run chat -- table
 ```
 
-Or in the browser, where you can see what the engine knows and does, and can use a microphone
-(`http://localhost:7366/?voice=1`):
+Or in the browser at `http://localhost:7366`, where you can see what the engine knows and does, and can talk aloud if
+your browser recognises speech:
 
 ```bash
 npm run web
@@ -176,6 +177,15 @@ talk.said("Hi, a table for four on Friday?");
 
 `Conversation` is the only thing with side effects. Everything that happens to it is an event, every event is in
 `talk.log`, and `replay` turns a log back into the same state.
+
+### Before it is on npm
+
+Clone the repository, run `npm ci` in `typescript/`, which also builds the package, and install the folder in your own
+project:
+
+```bash
+npm install ../penny-agent/typescript
+```
 
 ## Read on
 

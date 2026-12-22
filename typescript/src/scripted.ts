@@ -4,6 +4,7 @@ import type { Chunk, Model, Request } from "./model.ts";
 /** What a scripted model does when it is asked: say something, note something, or both. */
 export interface Line {
   readonly say?: string;
+  /** What the model hands in with its one tool. `noteTool(agent).schema` tells what it can hold. */
   readonly note?: unknown;
   /** Milliseconds until the first word. */
   readonly after?: number;
@@ -12,7 +13,9 @@ export interface Line {
 
 /** A model that follows a script, for tests and for trying things out without a provider. */
 export class ScriptedModel implements Model {
+  /** Everything the model was asked, with the prompt it got. */
   readonly requests: Request[] = [];
+  /** Every reply that was given to `read`, with its question. */
   readonly exchanges: core.Exchange[] = [];
   readonly #lines: (Line | ((request: Request) => Line))[];
   readonly #read: (exchange: core.Exchange) => core.Reading | Promise<core.Reading>;
@@ -21,12 +24,15 @@ export class ScriptedModel implements Model {
   constructor(
     lines: readonly (Line | ((request: Request) => Line))[],
     options: {
+      /** Reads a reply to a question that wants a yes. Needed as soon as somebody answers one. */
       readonly read?: (exchange: core.Exchange) => core.Reading | Promise<core.Reading>;
       readonly sleep?: (ms: number) => Promise<void>;
     } = {},
   ) {
     this.#lines = [...lines];
-    this.#read = options.read ?? (() => "other");
+    this.#read = options.read ?? (() => {
+      throw new Error("a reply to a question has to be read, and this script does not say how: give it a `read`");
+    });
     this.#sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
   }
 

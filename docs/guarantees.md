@@ -21,16 +21,22 @@ rests on anything but Lean's three standard axioms, and CI has Lean's kernel che
 | Theorem | In words |
 |---|---|
 | `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from the person's yes. Never from a model. |
-| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else. Every value that the act is handed was in the question, unchanged. |
+| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else. The yes belongs to exactly the values that the act is handed: if one of them had changed since, the yes would be gone. Which of them the question says aloud is the subject of `Checked.named`. |
 | `button` | If the question wants a button, nothing but the button counts. |
-| `once` | At no point have more acts been started with a yes than the person has given. |
+| `once` | At no point have more acts been started on a yes than yeses have come in. This is a count. That each act has a yes of its own is tested. |
 | `no_repeat` | Before an act is started again, every earlier start of it was answered with a clear "done" or "no". An error or a timeout is not an answer. |
-| `picked` | What was picked is one of the items that your code offered, with your value for it. |
+| `picked` | What was picked is one of the items that your code offered, with your value for it. This also holds for a what-if. |
 | `look_inputs` | Nothing outlives a value that it was made from. Only finished acts stay done when something is forgotten. |
-| `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it. |
+| `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it, unless it is secret. What was looked up, given or is secret need not be named, so write a price into the question if they should know it. |
 | `never_talks_over` | From the moment somebody starts to speak until they have finished, nothing is said, not even a filler, whatever else happens. |
-| `secrets_kept` | What the model is shown is the same whatever the values of secret facts are. |
+| `secrets_kept` | What the model is shown does not depend on the text of secret values. Whether a secret is known, and whether it meets a condition, does show, because it decides what happens next. |
 | `locks_hold` | What the model is shown is the same whatever is written in reference texts whose needs are not met. |
+
+When a model asks "what if" with `suppose`, the lookup behind it runs with values that are only supposed. `gate` holds
+there too, and none of those values passes for verified. An act is never started that way.
+
+The last two of the list are in `Secrets.lean`, `look_inputs` is in `Known.lean`, `Checked.named` in `Evidence.lean`,
+and the others are in `Guarantees.lean`.
 
 A theorem can be true for a boring reason, for example because nothing is ever started. So `Proofs.lean` also runs an
 agent for which a table is booked when the reply is read as a yes, and not when it is read as anything else.
@@ -42,8 +48,11 @@ change is checked against stored traces from Lean, and against new random conver
 and after each one the whole state has to be the same.
 
 **That the TypeScript around the core does its part.** It calls the models, runs your code, keeps the time and passes on
-words. It is written by hand and small, and it is tested with a scripted model and an artificial clock, also with
-thousands of random conversations in which everything goes wrong that can.
+words. It is written by hand and small, and it is tested with a scripted model and an artificial clock. Two random tests
+run every time. One sends 1,500 conversations through the core alone, with events that come twice, late or not at all.
+The other plays 300 through everything: a model that notes nonsense, a voice that falls silent, code that fails, and
+somebody who interrupts and presses keys. It compares what was done and what counts as heard with what really came out of
+the loudspeaker.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
 own. They show what the engine does. They do not show how well a model plays its part.

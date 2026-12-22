@@ -22,7 +22,7 @@ need it.
 ```ts
 import {
   act, agent, answered, ask, atLeast, atMost, choices, date, either, given, infer, is, know, lookup, no, number, oneOf,
-  pick, say, yesNo,
+  pick, say, yesNo, type Kind,
 } from "penny-agent";
 
 const phone = ask("the phone number we have on file");
@@ -37,6 +37,19 @@ The first argument says what the fact is. The model reads it, so write it the wa
 `ask` takes what people say. The model has to quote the words, and the engine checks that they were really said. `as`
 says what kind of value it is: `text` (the default), `number`, `yesNo`, `date`, `dateIn("de-DE")`, `oneOf(…)`, or a
 `Kind` of your own. If a value does not fit, the model is told so and sorts it out with them.
+
+A `Kind` tells the model how to write a value, and turns that into a value for your code and a text to say aloud:
+
+```ts
+const dollars: Kind<number> = {
+  hint: "an amount in dollars, like 1250 or 12.50",
+  read(written) {
+    if (!/^\d+(\.\d\d)?$/.test(written)) return undefined;
+    return { value: Number(written), text: `$${written}` };
+  },
+};
+export const deposit = ask("how much they want to pay now", { as: dollars });
+```
 
 `infer` is for what nobody says in so many words, such as a search query. Needing it means that you accept the model's
 judgement.
@@ -62,10 +75,13 @@ changed. `text` says how the result reads, and `refresh` how long it is good for
 and `limit` is how long it may take.
 
 `choices` makes a list to pick from: the values for your code, and the texts for people. `pick` lets them choose. The
-model can only note an item of the list, so it cannot invent one.
+model can only note an item of the list, so it cannot invent one. No two texts may be the same. If they could be, add
+what tells them apart, like the last digits of an account.
 
-To say no, call `no("…")` with a reason that the model can explain. Returning `null` or `undefined` also means that
-nothing was found. Anything else that is thrown counts as an error.
+Values are kept as JSON. A `Date` that you return arrives in your next function as a string, and its type says so.
+
+To say no, call `no("…")` with a reason that the model can explain. If a lookup returns `null` or `undefined`, nothing
+was found. Anything else that is thrown counts as an error.
 
 ## Needs
 
@@ -95,10 +111,13 @@ const price = lookup("the price of the visit", {
 | `[…, …]` | all of these conditions on one fact hold |
 | `either({ approval }, { discount: atMost(discount, 10) })` | everything in one of the ways holds |
 
-There is no "not known". A missing value never opens anything.
+There is no "not known". A missing value never opens anything. Limits compare to four decimals.
 
-Needs also say what belongs together. If `solution` needs `problem`, then for another problem they have to come up with
-another solution. Nothing outlives the values it was made from.
+With `either`, the engine goes for the first way that is still open. A way on which they would have to take something
+back, or that waits for your application, comes after those. So put the one you prefer first.
+
+Needs also say what belongs together. If `solution` needs `problem`, then for another problem they have to give another
+solution, in new words. Nothing outlives the values it was made from.
 
 ## Identity and secrets
 
@@ -114,7 +133,8 @@ const patient = lookup("their patient record", {
 });
 ```
 
-- `secret` keeps the value away from the model. It only learns that the fact is known. The value still reaches your code.
+- `secret` keeps the text of the value away from the model. The model learns that the fact is known, and it can tell from
+  what happens next whether the value met a condition. The value still reaches your code.
 - `tries` limits how often it can fail in one conversation. Set it wherever somebody could guess. The limit is per
   conversation, so count across conversations in your own system.
 - `lasts`, on an `ask`, makes them say it again after some time: `ask("their PIN", { secret: true, lasts: 5 * 60_000 })`.
@@ -126,7 +146,17 @@ export const customer = given<{ id: string }>("the customer who is signed in", {
 ```
 
 `secret` covers what the engine keeps. If they say their PIN aloud, their own words are part of the conversation, and
-the model sees them.
+the model sees them. A PIN from a keypad or a form does not have to go that way. Your application checks it, and tells
+the conversation what came of it:
+
+```ts
+const identified = given<{ id: string }>("that they have entered their PIN on the keypad", { secret: true });
+export const balance = lookup("what they owe", { needs: { identified }, do: ({ identified }) => `$40 (${identified.id})` });
+// Later: talk.tell("identified", { id: "p1" })
+```
+
+When something they want needs a `given` that is not there, the model is told what is missing and asks them to do what it
+takes. So say in the first argument what that is.
 
 ## Acts
 
@@ -151,20 +181,25 @@ const cancel = act("cancel a visit", {
 ```
 
 - `confirm` is said word for word, with the values in it. It has to name everything that came from the person or the
-  model, or else the agent does not start. `confirm: false` does it without asking, for things like saving a note.
-- `button: true` accepts only a button or a key press as the yes. Use it when a misheard "yes" would be expensive.
-- `done` is said when your code has returned. It can use the result: `{cancel}`. The model cannot announce it earlier.
+  model and is not secret, or else the agent does not start. What was looked up or given need not be in it, so name a
+  price or a fee yourself. `confirm: false` does it without asking, for things like saving a note.
+- `button: true` accepts only a button or a key press as the yes. Use it when a misheard "yes" would be expensive. If
+  that depends on the amount, make two acts with different needs, one with a button and one without.
+- `done` is said when your code has returned. It can use the result: `{cancel}`. After a yes, whatever the model had
+  prepared to say is dropped, so that it does not announce the result too early.
+- An act that returns nothing is done. `null`, `false` and `no("…")` mean that it was not.
 - `key` is different for every start. Hand it to whatever does the work as an idempotency key.
 - `changes` names the lookups that are out of date afterwards. Without it, all of them are looked up again, except
   secret ones.
 - `tries` and `limit` work as for a lookup.
 
-If an act throws or takes too long, nobody knows whether it happened. The engine does not start it again in this
-conversation, and the model tells them. To say that it certainly did not happen, use `no("…")`.
+If an act throws, or takes longer than `limit`, nobody knows whether it happened. The engine does not start it again in
+this conversation, unless your code still answers with a no, and the model tells them. To say that it certainly did not
+happen, use `no("…")`.
 
 A yes counts for the values in the question. If one of them changes before the act has started, the question is put
-again. If they answer with something else ("is there a fee?"), the model answers, and then the question is put again,
-at most three times.
+again. If they answer with something else ("is there a fee?"), the model answers, and then the question is put again. It
+is put three times at most, until they ask for it anew.
 
 ## Exact words and locked text
 
@@ -270,7 +305,9 @@ matters: an act waits for a yes to a question that was *heard*, and a notice cou
 
 - `talk.said(text)` is what they wrote. If messages can cross, pass the id of the last utterance that they had seen as
   the second argument, so that a "yes" is not taken for the answer to a question they had not read yet.
-- `talk.press(true, id)` is a button. `talk.state.question?.turn` is the id of the question that is open.
+- `talk.press(true, id)` is a button that belongs to the question in utterance `id`. `talk.asking` is the id of the one
+  that is being asked now, or null. On a phone, `talk.press(true)` is a key for whatever is being asked, also while it is
+  still being read out.
 - `talk.tell("customer", value)` supplies a `given` fact, also in the middle of a conversation. Those that you know at
   the start go into the option `given`.
 - `today` is what the agent believes the date and time to be. Without it, it is the clock of your server.
@@ -297,7 +334,7 @@ declare const speech: { play(text: string, signal: AbortSignal): Promise<{ playe
 
 const voice = new Voice(
   {
-    // Resolves with the part that was really heard: all of it, or less if the signal stopped it.
+    // Resolves with the part that was really heard: all of it, or less if the signal or a fault stopped it.
     speak: async (text, signal) => (await speech.play(text, signal)).played,
   },
   { handoff: (reason) => console.log(reason), leave: () => console.log("Hang up.") },
@@ -316,7 +353,7 @@ what was prepared is thrown away and nobody notices. Every wrong guess costs a m
 right.
 
 If your speech provider cannot say what was heard, return less rather than more. What is reported as heard counts as
-heard.
+heard. What was not heard is said again, three times in a row at most, and then not before they have said something.
 
 ## Models
 
@@ -368,6 +405,12 @@ assert.equal(trial.state.deeds.length, 0); // Nothing was cancelled, and nothing
 trial.end();
 ```
 
+- A `note` is what the model hands in with its one tool, `note`: `facts`, `want`, `drop`, `asked`, `suppose`, `wait`,
+  `human` and `bye`. `noteTool(receptionist).schema` is the schema that a real model gets.
+- `new ScriptedModel(lines, { read: () => "yes" })` says how a reply to a question is read. Without it, such a reply is an
+  error.
+- `script.requests` holds every prompt that the model got, and `script.left` says how many lines were not used.
+
 There are many more in [`typescript/test`](../typescript/test), with a clock of their own, so that minutes of silence
 take no time at all.
 
@@ -381,8 +424,9 @@ Before you go live, also hold real conversations with the model you chose, and r
 penny: this agent cannot start:
 - cancel asks for a yes without mentioning {visit}
 - the done line of cancel says {patient}, which is secret
-- "their upcoming visits" is called both visits and appointments; use one name
 ```
 
-Among other things it finds lines with values that may not be there, a yes that does not cover everything the act is
-handed, needs that can never be met, and reference text that something wants to know first.
+Names that clash are reported first, by themselves, because everything else depends on them. After that it finds, among
+other things, lines with values that may not be there, a yes whose question leaves something out, and reference text that
+something wants to know first. It does not find every need that can never be met: that an age is both under 10 and over
+20, for example, only shows in a conversation.

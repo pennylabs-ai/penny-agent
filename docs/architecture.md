@@ -70,7 +70,9 @@ may be assumed, everything else has to be at least heard.
 **Inputs** are the values that an entry was made from. An entry counts only as long as all of its inputs still have the
 values they had. So a correction needs no special handling. If they give another phone number, the patient record that
 was found with the old one no longer counts, nor do the visits that were looked up for that patient, nor the visit they
-picked. If they go back to the old number, it all counts again.
+picked. If they go back to the old number, all of that counts again, except what has expired or was looked up since.
+Their own answers are more particular: once something they belonged to has changed, the model needs a new quote for
+them, so that "4" is not taken for the answer to the next problem as well.
 
 Finished acts are different. What is done stays done when something is forgotten. It no longer counts for a want when
 the person has given another value for it.
@@ -103,7 +105,8 @@ A yes to an act is itself a fact, with the values it is about as its inputs. It 
 The yes is used up by the act that it starts. If anything it was about changes before that, it no longer counts. If the
 person says something else first, it is gone.
 
-A button skips the reading, and gives the trust `verified`.
+A button skips the reading, and gives the trust `verified`. On a phone a key does the same, also while the question is
+still being read out: the voice stops, and the key counts if the last value had been heard by then.
 
 ## What the model does
 
@@ -120,7 +123,7 @@ It answers with plain text, and then with at most one call of its only tool, `no
 Your functions are not tools. The model does not see them and cannot call them. It writes down what people said, and the
 engine decides what follows from it.
 
-What it writes is checked: names that do not exist, dates that are not dates, quotes that nobody said, choices that
+What it writes is checked: facts that do not exist, dates that are not dates, quotes that nobody said, choices that
 nobody offered. It is told about mistakes, and gets another turn, at most twice for each time that the person speaks.
 
 **There are no phrase lists.** The engine normalizes text to find a quote in it and to compare a guess with what was said

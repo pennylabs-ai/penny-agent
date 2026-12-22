@@ -165,17 +165,21 @@ def keep (now : Time) (f : Fact) (value : Value) (trust : Trust) (fresh : Bool) 
           since := now } }
   else refuse ("It is too early for " ++ f.name ++ ".") s
 
-/-- What the person said has to be quoted. What must not be true for ever has to be quoted from what
-they said last, or else old words could bring it back. -/
-def keepSaid (now : Time) (f : Fact) (value : Value) (quote : String) (s : State) : State :=
+/-- What the person said has to be quoted. Unless `old` words will do, it has to be quoted from what
+they said last. -/
+def keepSaid (now : Time) (f : Fact) (value : Value) (quote : String) (old : Bool) (s : State) :
+    State :=
   let fresh := quoted s.talk s.latest quote
-  if fresh || (f.lasts.isNone && quoted s.talk 0 quote) then keep now f value .heard fresh s
+  if fresh || (old && quoted s.talk 0 quote) then keep now f value .heard fresh s
   else refuse ("They did not say \"" ++ quote ++ "\" for " ++ f.name ++ ".") s
 
+/-- Old words must not bring back what does not last, nor an answer that belonged to something
+else: another problem needs another solution. -/
 def takeNote (now : Time) (f : Fact) (n : Note) (s : State) : State :=
   match f.how with
   | .infer => keep now f { n.value with items := [] } .assumed true s
-  | .ask => keepSaid now f { n.value with items := [] } n.quote s
+  | .ask =>
+    keepSaid now f { n.value with items := [] } n.quote (f.lasts.isNone && !lapsed s.known f.name) s
   | .pick list =>
     match look s.known list with
     -- Nothing has been offered yet, so this is only a first hint of what they want.
@@ -183,7 +187,7 @@ def takeNote (now : Time) (f : Fact) (n : Note) (s : State) : State :=
     | some k =>
       match k.value.items.find? fun i => i.text == n.value.text with
       | none => refuse (n.value.text ++ " is not one of the choices for " ++ f.name ++ ".") s
-      | some item => keepSaid now f item.value n.quote s
+      | some item => keepSaid now f item.value n.quote f.lasts.isNone s
   | _ => refuse ("You cannot note " ++ f.name ++ ".") s
 
 /-- In the order of the configuration, so that it does not matter in which order they were noted. -/
@@ -258,9 +262,14 @@ deriving Repr, DecidableEq
 def settled (s : State) : Bool :=
   (s.thought.map fun t => !t.held && (t.noted || t.muted)).getD true
 
+/-- Whatever keeps us from being heard, saying it yet again does not help. We wait until they say
+something. -/
+def unheard (s : State) : Bool :=
+  3 ≤ s.missed
+
 /-- We may put in a word. -/
 def free (a : Agent) (s : State) : Bool :=
-  !s.person && !asking a s && settled s
+  !s.person && !asking a s && settled s && !unheard s
 
 /-- Now is not the time to ask for a yes: they are waiting for an answer, or want a moment, or are
 about to leave. -/
@@ -467,6 +476,7 @@ def fresh (a : Agent) (now : Time) (s : State) : State :=
     unanswered := true
     quiet := none
     fillers := 0
+    missed := 0
     nudged := 0
     lull := false
     refused := []
@@ -566,6 +576,7 @@ def onHeard (a : Agent) (now : Time) (id : Nat) (s : State) : State :=
     let before := s.talk.takeWhile fun x => x.id != id
     reached a now t true
       { s with
+        missed := 0
         talk := s.talk.map fun x =>
           if x.hearing == .saying && (x.id == id || before.any fun y => y.id == x.id) then
             { x with hearing := .heard }
@@ -586,7 +597,7 @@ def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : Stat
             if x.id == id && x.hearing == .saying then { x with hearing := .cut, text := text }
             else x }
     let s := if through then reached a now { t with text := text } false s else s
-    if s.person || s.unread then s else resume a now s
+    if s.person || s.unread then s else resume a now { s with missed := s.missed + 1 }
 
 /-- What work changes, unless the author says: whatever was looked up and can be seen. -/
 def Agent.visible (a : Agent) : List String :=
@@ -777,7 +788,8 @@ def nudge (a : Agent) (now : Time) (s : State) : State :=
 /-- Nobody is talking and there is nothing to do. -/
 def idle (a : Agent) (now : Time) (s : State) : State :=
   if s.leaving then { s with over := true, out := s.out ++ [.leave] }
-  else if s.unanswered then { utter { text := a.fallback } s with unanswered := false }
+  else if s.unanswered && !unheard s then
+    { utter { text := a.fallback } s with unanswered := false }
   else if a.pace.quiet == 0 then s
   else
     match s.quiet with
