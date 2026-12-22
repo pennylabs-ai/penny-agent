@@ -119,6 +119,9 @@ back, or that waits for your application, comes after those. So put the one you 
 Needs also say what belongs together. If `solution` needs `problem`, then for another problem they have to give another
 solution, in new words. Nothing outlives the values it was made from.
 
+A `pick` is an exception for its own list: when that is looked up again, what they said before may still pick from the
+new one. If a choice should not carry over, say what it belongs to: `pick("which visit", { visits }, { needs: { patient } })`.
+
 ## Identity and secrets
 
 A person is identified by a lookup that others need. There is no separate mechanism.
@@ -161,8 +164,8 @@ takes. So say in the first argument what that is.
 
 ## Acts
 
-An `act` changes something. It runs once, after a yes. It is started when the model notes that they want it, or without
-that if it is in `always`.
+An `act` changes something. It runs once, after a yes. It is started when the model notes that they want it, or that they
+want something else which needs it, or without either if it is in `always`.
 
 ```ts
 const visits = lookup("their upcoming visits", {
@@ -357,8 +360,10 @@ Call `maybe` as early as your recognition offers it, for example on an "eager en
 what was prepared is thrown away and nobody notices. Every wrong guess costs a model call, and saves time when it was
 right.
 
-If your speech provider cannot say what was heard, return less rather than more. What is reported as heard counts as
-heard. What was not heard is said again, three times in a row at most, and then not before they have said something.
+What `speak` returns has to be a beginning of the text that it was given, in the same words. Only spaces, a different
+encoding of the same letters, and emoji do not matter. If your provider reports "eight thirty" for "8:30", work out how
+far that is in the text, because from the first difference on nothing counts as heard. If it cannot say what was heard,
+return less rather than more. What is reported as heard counts as heard. What was not heard is said again, three times in a row at most, and then not before they have said something.
 
 ## Models
 

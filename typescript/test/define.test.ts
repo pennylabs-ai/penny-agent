@@ -38,6 +38,21 @@ test("everything inside one way of an either must hold", async () => {
   assert.equal(await reaches(goal(), {}, { manager: "Kim" }), true);
 });
 
+test("of an either, the ways that hold are handed over, and nothing of the others", async () => {
+  const got: unknown[] = [];
+  const discount = ask("the discount", { as: number });
+  const approval = given<string>("the approval");
+  const run = async (needs: object, more: object) => {
+    const order = lookup("the order", { needs: needs as {}, do: (values) => (got.push(values), 1) });
+    assert.equal(await reaches(order, { discount: "50" }, more as Record<string, unknown>), true);
+    return got.pop();
+  };
+  const allowed = either({ approval }, { discount: atMost(discount, 10) });
+  assert.deepEqual(await run({ discount, allowed }, { approval: "Kim" }), { discount: 50, allowed: { approval: "Kim" } });
+  const between = either({ approval }, { discount: [atLeast(discount, 1), atMost(discount, 10)] });
+  assert.deepEqual(await run({ allowed: between }, { approval: "Kim" }), { allowed: { approval: "Kim" } });
+});
+
 test("a false opens nothing, unless any answer will do", async () => {
   const member = () => ask("whether they are a member", { as: yesNo });
   const strict = (m = member()) => lookup("x", { needs: { member: m }, do: () => 1 });

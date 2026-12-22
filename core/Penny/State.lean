@@ -59,6 +59,8 @@ structure Failure where
   broke : Bool := false
   /-- The person insists on the same values, so they may be tried again. It still counts as a try. -/
   again : Bool := false
+  /-- It was only a what-if. -/
+  aside : Bool := false
 deriving Repr, DecidableEq
 
 /-- Work that changed something, and that is done. -/
@@ -167,6 +169,10 @@ structure Notes where
   faults : List String := []
 deriving Repr, DecidableEq
 
+/-- Every note in it, for what-ifs as well. -/
+def Notes.all (notes : Notes) : List Note :=
+  notes.facts ++ notes.suppose.flatMap fun x => x.given
+
 /-- A model call in progress. -/
 structure Thought where
   id : Nat
@@ -180,7 +186,8 @@ structure Thought where
   reading : Option Reading := none
   /-- Words that are being held back until both of these are clear. -/
   words : String := ""
-  /-- What is still to come is not spoken: they said yes, and the engine goes ahead. -/
+  /-- What is still to come is not spoken: they said yes, and the engine goes ahead, or it broke off
+  and would have a hole in it. -/
   muted : Bool := false
   /-- What it was told is missing, and what it says it asked for. -/
   shown : List String := []
@@ -189,6 +196,8 @@ structure Thought where
   wants : List String := []
   /-- How many what-if results it was given. -/
   asides : Nat := 0
+  /-- It was shown something that they have to hear before we may ask for a yes. -/
+  due : Bool := false
   /-- It has handed in its notes. Anything it says after that is ignored. -/
   noted : Bool := false
   /-- Its notes, while they are held back too. -/
@@ -267,7 +276,8 @@ structure State where
   unread : Bool := false
   /-- The first turn of what they said last. What is noted from there on can correct what we know. -/
   latest : Nat := 0
-  /-- The model has something to tell them before we may ask for a yes. -/
+  /-- There is something that the model has not been shown yet, and that they have to hear before we
+  may ask for a yes. -/
   due : Bool := false
   /-- What the model got wrong, for it to correct. -/
   refused : List String := []
@@ -349,12 +359,18 @@ def undisturbed (inputs : List Input) (known : List Known) : Bool :=
     | some k => k.value.data == i.value.data
     | none => true
 
-/-- It was known, but it belongs to something that has changed since, or to work that is done. The
-list of a `pick` does not count: when it is looked up again, what they said may still be on it. -/
+/-- What was known belongs to something that has changed since, so an answer has to be given again.
+The list of a `pick` does not count: when it is looked up again, what they said may still be on it. -/
 def Fact.lapsed (f : Fact) (known : List Known) : Bool :=
   match known.find? fun k => k.fact == f.name with
   | none => false
-  | some k => k.spent || !current (k.inputs.filter fun i => !f.picksFrom i.fact) known
+  | some k => !current (k.inputs.filter fun i => !f.picksFrom i.fact) known
+
+/-- Something has been done with this value already, or it is out of date because of something that was
+done. If they asked for two things at once, the other one is still good. -/
+def Fact.used (f : Fact) (value : Value) (s : State) : Bool :=
+  (s.deeds.any fun d => d.inputs.any fun i => i.fact == f.name && i.value.data == value.data)
+    || s.known.any fun k => k.fact == f.name && k.spent && k.value.data == value.data
 
 /-! ## Needs -/
 
@@ -371,12 +387,12 @@ def Fact.ready (f : Fact) (known : List Known) : Bool :=
 def distinct (inputs : List Input) : List Input :=
   inputs.foldl (fun all i => if all.any fun x => x.fact == i.fact then all else all ++ [i]) []
 
-/-- The values that satisfy the needs of `f`: what it will be built from. -/
+/-- The values that satisfy the needs of `f`: what it will be built from. A way that does not hold as
+a whole has no part in it. -/
 def Fact.gather (f : Fact) (known : List Known) : List Input :=
-  distinct (f.allNeeds.flatMap fun group => group.flatMap fun way => way.filterMap fun n =>
-    if n.holds known then
-      (look known n.fact).map fun k => { fact := k.fact, value := k.value, trust := k.trust }
-    else none)
+  distinct (f.allNeeds.flatMap fun group =>
+    (group.filter fun way => way.all fun n => n.holds known).flatMap fun way => way.filterMap fun n =>
+      (look known n.fact).map fun k => { fact := k.fact, value := k.value, trust := k.trust })
 
 /-- `inputs` alone are enough to meet the need. -/
 def Need.metBy (n : Need) (inputs : List Input) : Bool :=

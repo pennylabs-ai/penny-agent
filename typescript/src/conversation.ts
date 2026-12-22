@@ -6,7 +6,8 @@ import { oneLine, plain, Sentences } from "./text.ts";
 /**
  * Where the words of the agent go. The output has to report back: `heard(id)` whenever everything
  * it was given for an utterance has been played or shown, and `cut(id, text)` if it was stopped
- * before that. Nothing that needs a yes, or that has to be heard, goes on without it.
+ * before that. Nothing that needs a yes, or that has to be heard, goes on without it. After a `cut`
+ * nothing more follows for that utterance.
  */
 export interface Output {
   /** The next words of utterance `id`. Play them after everything that came before. */
@@ -66,6 +67,16 @@ export interface ConversationOptions {
 
 const start: core.State = core.makeState({});
 
+interface Utterance {
+  /** What the output has taken of it. */
+  given: string;
+  /** How much of that has surely been heard. */
+  heard: string;
+  /** The output has failed to take the rest. */
+  torn: boolean;
+  closed: boolean;
+}
+
 /**
  * One conversation. All decisions are made by the core; this class only carries them out: it calls
  * the model, runs application code, keeps the time and passes words along.
@@ -85,8 +96,8 @@ export class Conversation {
   readonly #aloud: ReadonlySet<string>;
   readonly #thoughts = new Map<number, AbortController>();
   readonly #closing = new AbortController();
-  /** The utterances that may still go on, with what has surely been heard of them. */
-  readonly #open = new Map<number, string>();
+  /** The utterances that may still go on, and those of which we have yet to learn what was heard. */
+  readonly #utterances = new Map<number, Utterance>();
   readonly #queue: core.Event[] = [];
   #state = start;
   #time = 0;
@@ -211,24 +222,52 @@ export class Conversation {
     }
   }
 
-  #step(event: core.Event): void {
-    if (this.#state.over && event.kind !== "ran") return;
+  #step(happened: core.Event): void {
+    if (this.#state.over && happened.kind !== "ran") return;
+    const event = this.#report(happened);
     this.#time = Math.max(this.#time, Math.round(this.#clock.now()));
     const entry = { time: this.#time, event };
     this.log.push(entry);
     this.#state = core.step(this.spec, entry.time, event, this.#state);
-    if ((event.kind === "heard" || event.kind === "cut") && this.#open.has(event.id)) {
-      this.#open.set(event.id, this.#state.talk.find((t) => t.id === event.id)?.text ?? "");
-    }
     this.#try("reporting a step", () => this.#options.onStep?.(entry, this.#state));
     for (const effect of this.#state.out) {
       const done = this.#try("using the output", () => this.#do(effect));
-      if (!done && effect.kind === "say") this.cut(effect.id, this.#open.get(effect.id) ?? "");
+      if (!done && effect.kind === "say") this.#tear(effect.id);
+    }
+    if (event.kind === "cut") {
+      this.#try("using the output", () => this.#close(event.id));
+      this.#utterances.delete(event.id);
     }
     if (this.#state.over) {
       this.#cancelAlarm?.();
       this.#closing.abort();
     }
+  }
+
+  /** Keeps track of what has been heard. All that was taken of an utterance is not all of it if the
+   * output has failed to take the rest. */
+  #report(event: core.Event): core.Event {
+    const utterance = event.kind === "heard" ? this.#utterances.get(event.id) : undefined;
+    if (event.kind !== "heard" || utterance === undefined) return event;
+    utterance.heard = utterance.given;
+    if (utterance.closed) this.#utterances.delete(event.id);
+    return utterance.torn ? { kind: "cut", id: event.id, text: utterance.heard } : event;
+  }
+
+  /** The output has failed to take more of an utterance. If it is still busy with what it took before,
+   * it will report that, and until then it can be told to stop. */
+  #tear(id: number): void {
+    const utterance = this.#utterances.get(id)!;
+    utterance.torn = true;
+    if (utterance.heard === utterance.given) this.cut(id, utterance.heard);
+  }
+
+  #close(id: number): void {
+    const utterance = this.#utterances.get(id);
+    if (utterance === undefined || utterance.closed) return;
+    utterance.closed = true;
+    if (utterance.heard === utterance.given) this.#utterances.delete(id);
+    this.#options.output.close?.(id);
   }
 
   /** Code that is not ours must not stop the rest of a step. */
@@ -251,15 +290,18 @@ export class Conversation {
       case "forget":
         this.#thoughts.get(effect.id)?.abort();
         this.#thoughts.delete(effect.id);
-        if (this.#open.delete(effect.id)) output.close?.(effect.id);
+        this.#close(effect.id);
         return;
-      case "say":
-        if (!this.#open.has(effect.id)) this.#open.set(effect.id, "");
+      case "say": {
+        const utterance = this.#utterances.get(effect.id) ?? { given: "", heard: "", torn: false, closed: false };
+        this.#utterances.set(effect.id, utterance);
+        if (utterance.torn) return;
         output.say(effect.id, effect.text);
+        utterance.given += effect.text;
         return;
+      }
       case "close":
-        this.#open.delete(effect.id);
-        output.close?.(effect.id);
+        this.#close(effect.id);
         return;
       case "hush":
         output.hush();

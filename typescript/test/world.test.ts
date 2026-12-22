@@ -46,11 +46,17 @@ class World {
   linesSinceTheySpoke = 0;
   /** How often the model fails. Sometimes it is down for good. */
   readonly down: number;
+  /** This mouth says numbers in words, and reports what it said. */
+  readonly wordy: boolean;
+  /** At the end everything works, but for one thing that breaks off. */
+  calm = false;
+  snag = false;
 
   constructor(seed: number) {
     this.seed = seed;
     const r = (this.r = random(seed));
     this.down = r.chance(0.1) ? 1 : r.chance(0.1) ? 0.5 : 0.05;
+    this.wordy = r.chance(0.1);
     const late = <T>(ms: number, what: () => T): Promise<T> => this.clock.sleep(r.below(ms)).then(what);
 
     const amount = ask("the amount", { as: number });
@@ -75,7 +81,7 @@ class World {
     const model: Model = { reply: (request, signal) => this.reply(request, signal), read: (exchange) => this.read(exchange) };
     const screen = r.chance(0.2) ? this.screen(silence) : undefined;
     this.talk = voice.attach(new Conversation(
-      agent({ role: "x", opening: "Hello there.", can: { pay, contract }, ...(r.chance(0.5) && { always: { notice } }) }),
+      agent({ role: "x", opening: "Hello there.", can: { pay, contract }, ...(r.chance(0.5) && { always: { notice } }), ...(r.chance(0.3) && { pace: { quiet: 0 } }) }),
       {
         model, output: screen ?? voice, clock: this.clock, id: "test", today: "today",
         onError: (error) => {
@@ -88,6 +94,11 @@ class World {
 
   break_(): never {
     throw new Error("planned");
+  }
+
+  /** Something goes wrong now. */
+  trouble(chance: number): boolean {
+    return this.r.chance(chance) && !this.calm;
   }
 
   fail(why: string): void {
@@ -123,7 +134,10 @@ class World {
     return {
       say: (id, text) => {
         this.check_(text);
-        if (this.r.chance(silence)) this.break_();
+        if (this.trouble(silence) || this.snag) {
+          this.snag = false;
+          this.break_();
+        }
         this.played += `${text}\n`;
         this.note(`shows "${text}"`);
         this.talk.heard(id);
@@ -132,10 +146,12 @@ class World {
     };
   }
 
-  async speak(text: string, signal: AbortSignal, silence: number): Promise<string> {
+  async speak(given: string, signal: AbortSignal, silence: number): Promise<string> {
     const { r } = this;
-    this.check_(text);
-    const until = r.chance(silence) ? r.below(silence === 1 ? 1 : text.length) : text.length;
+    this.check_(given);
+    const text = this.wordy && !this.calm ? given.replaceAll(/\d+/g, "very many indeed") : given;
+    const until = this.trouble(silence) || this.snag ? r.below(silence === 1 ? 1 : text.length) : text.length;
+    this.snag = false;
     let heard = 0;
     while (heard < until && !signal.aborted) {
       await this.clock.sleep(200);
@@ -144,7 +160,7 @@ class World {
     if (signal.aborted) await this.clock.sleep(r.below(400));
     this.played += `${text.slice(0, heard)}\n`;
     this.note(`says "${text.slice(0, heard)}"${heard < text.length ? ` and not "${text.slice(heard)}"` : ""}`);
-    if (r.chance(0.002)) this.break_();
+    if (this.trouble(0.002)) this.break_();
     const said = text.slice(0, heard);
     return r.one([said, said.trim(), said.replaceAll(/\s+/g, "  ")]);
   }
@@ -158,8 +174,8 @@ class World {
       this.fail("locked text is in the prompt");
     }
     await this.clock.sleep(r.below(1500));
-    if (r.chance(this.down)) this.break_();
-    for (let n = r.below(3); n > 0; n--) {
+    if (this.trouble(this.down)) this.break_();
+    for (let n = this.calm ? 1 + r.below(2) : r.below(3); n > 0; n--) {
       // Every sentence is another one, so that we can tell which were heard.
       const text = `Sentence w${++this.sentences}w${r.one([".", "?", ".\n\n", "! "])}`;
       const at = r.below(text.length);
@@ -168,8 +184,9 @@ class World {
       yield { kind: "text", text: text.slice(at) };
       if (signal.aborted && r.chance(0.5)) return;
     }
-    if (r.chance(this.down)) this.break_();
+    if (this.trouble(this.down)) this.break_();
     if (r.chance(0.7)) yield { kind: "spoken" };
+    if (r.chance(0.5)) await this.clock.sleep(r.below(3000)); // It takes its notes.
     const said = prompt.messages.findLast((m) => m.who === "person")?.text ?? "";
     const quote = r.chance(0.9) ? said : "bogus";
     if (r.chance(0.85)) {
@@ -183,7 +200,7 @@ class World {
             ...(r.chance(0.05) ? [null, { fact: "nothing", value: 1 }, { fact: "payAgreed", value: "true", quote }, { fact: "customer", value: "me", quote }] : []),
           ],
           asked: r.chance(0.5) ? ["amount"] : "amount",
-          bye: r.chance(0.02),
+          bye: this.trouble(0.02),
         },
       };
     }
@@ -192,7 +209,7 @@ class World {
   async read({ question, reply }: core.Exchange): Promise<core.Reading> {
     const { r } = this;
     await this.clock.sleep(r.below(800));
-    if (r.chance(this.down)) this.break_();
+    if (this.trouble(this.down)) this.break_();
     const reading = r.chance(0.85) ? (/yes/.test(reply) ? "yes" : /no/.test(reply) ? "no" : "other") : r.one(["yes", "no", "other"] as const);
     // The question has to be what came out of the loudspeaker, with the amount in it.
     if (!this.played.includes(question.trim())) this.fail(`"${question}" was never heard`);
@@ -236,6 +253,20 @@ class World {
     talk.said(r.chance(0.15) ? "" : text);
   }
 
+  /** The answer breaks off once. Nobody interrupted it, so they are still owed all of it. */
+  async lastQuestion(): Promise<void> {
+    const { talk } = this;
+    this.talking = true;
+    talk.speaking();
+    this.calm = this.snag = true;
+    await this.clock.pass(1000);
+    this.talking = false;
+    talk.said("what is that");
+    await this.clock.pass(60_000);
+    const last = talk.state.talk.at(-1);
+    if (!talk.state.over && (last?.who !== "agent" || last.hearing !== "heard")) this.fail("they are left waiting");
+  }
+
   async run(): Promise<this> {
     const { r, talk } = this;
     talk.begin();
@@ -243,10 +274,7 @@ class World {
       await this.clock.pass(r.one([0, 100, 500, 2000, 6000]));
       if (!talk.state.over) this.person();
     }
-    if (this.talking) {
-      this.talking = false;
-      talk.said("");
-    }
+    if (!talk.state.over) await this.lastQuestion();
     // From here on they are silent, so a call has to come to an end by itself. A chat stays open.
     await this.clock.pass(600_000);
     if (!talk.state.over && talk.spec.pace.quiet > 0) this.fail("it never ends");

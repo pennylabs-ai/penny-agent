@@ -2,6 +2,7 @@
 
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The words of a text in lower case, without punctuation, so that quotes can be found in it. What
  * has no words is kept as it is: "👍" and "?" say something too. Only an empty text says nothing. */
@@ -16,6 +17,27 @@ export function plain(text: string): string {
 
 /** The same text without line breaks or gaps, as it is said aloud. */
 export const oneLine = (text: string): string => text.replaceAll(/\s+/g, " ").trim();
+
+/** What makes no sound: spaces and pictures. */
+const silent = /^(\s|\p{Extended_Pictographic})/u;
+
+/**
+ * The beginning of `text` that `heard` covers, exactly as it is written in `text`. The two are
+ * compared character by character. Spaces and pictures may differ, but nothing counts from the first
+ * other difference on: whoever says "twelve hundred" for "1200" has to report "1200".
+ */
+export function upTo(text: string, heard: string): string {
+  const sounds = [...characters.segment(heard.normalize())].map((c) => c.segment).filter((c) => !silent.test(c));
+  let next = 0;
+  let end = 0;
+  for (const { segment, index } of characters.segment(text)) {
+    if (silent.test(segment)) continue;
+    if (sounds[next] !== segment.normalize()) return text.slice(0, end);
+    next++;
+    end = index + segment.length;
+  }
+  return text;
+}
 
 /** Cuts a stream of text into sentences, so that each can be spoken as soon as it is complete. */
 export class Sentences {

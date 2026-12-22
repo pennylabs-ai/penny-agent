@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, agent, ask, choices, know, lookup, no, pick, say } from "../src/index.ts";
+import type { Request } from "../src/model.ts";
 import type { Line } from "../src/scripted.ts";
 import { Stage } from "./stage.ts";
 
@@ -144,6 +145,111 @@ test("what is on offer now is not chosen with words about something else", async
   assert.deepEqual(handed, ["2 + 2 is 4"]);
   await stage.says("6");
   assert.deepEqual(handed, ["2 + 2 is 4", "3 + 3 is 6"]);
+});
+
+test("two things asked for at once are both done", async () => {
+  const cancelled: string[] = [];
+  const visits = lookup("their visits", { do: () => choices(["Tuesday", "Thursday"].filter((v) => !cancelled.includes(v)), String) });
+  const visit = pick("the visit", { visits });
+  const cancel = act("cancel a visit", { needs: { visit }, confirm: "Cancel {visit}?", do: ({ visit }) => void cancelled.push(visit) });
+  const both = "Please cancel my Tuesday and my Thursday visits";
+  const stage = new Stage(agent({ role: "x", can: { cancel }, pace }), {
+    read: () => "yes",
+    script: [
+      { note: { want: "cancel" } },
+      { note: { facts: [fact("visit", "Tuesday", "my Tuesday")] } },
+      { say: "Never spoken." },
+      // It goes on by itself, with what they said at the start.
+      { note: { want: "cancel" } },
+      { note: { facts: [fact("visit", "Thursday", "my Thursday visits")] } },
+      { say: "Never spoken." },
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says(both, 1000);
+  await stage.says("yes", 1000);
+  await stage.says("yes", 1000);
+  assert.deepEqual(cancelled, ["Tuesday", "Thursday"]);
+});
+
+test("the same thing can be asked for any number of times", async () => {
+  let made = 0;
+  const menu = lookup("the menu", { do: () => choices(["a latte", "a tea"], String) });
+  const drink = pick("the drink", { menu });
+  const order = act("order a drink", { needs: { drink }, confirm: "Shall I order {drink}?", do: () => void made++ });
+  const stage = new Stage(agent({ role: "x", can: { order }, pace }), {
+    read: ({ reply }) => (reply === "yes" ? "yes" : "other"),
+    script: Array.from({ length: 60 }, () => ({ prompt }: Request) =>
+      prompt.messages.at(-1)?.text === "A latte please" ? { note: { want: "order", facts: [fact("drink", "a latte")] } } : quiet),
+  });
+  await stage.begin();
+  for (let i = 0; i < 5; i++) {
+    await stage.says("A latte please", 500);
+    await stage.says("yes", 500);
+  }
+  assert.equal(made, 5);
+});
+
+test("the answer to a what-if is told, even if they said something else meanwhile", async () => {
+  const guests = ask("how many guests");
+  const price = lookup("the price", { needs: { guests }, do: async ({ guests }) => { await stage.clock.sleep(500); return guests === "50" ? "900 dollars" : "40 dollars"; } });
+  const book = act("book", { needs: { guests, price }, confirm: "A table for {guests}, {price}?", do: () => {} });
+  const stage: Stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    script: [
+      { say: "Let me see.", note: { want: "book", facts: [fact("guests", "4", "four")], suppose: [{ fact: "price", given: [fact("guests", "50", "fifty")] }] } },
+      { say: "By the window, sure.", after: 300 },
+      ({ prompt }) => ({ say: /900 dollars/.test(prompt.situation) ? "For fifty it is 900 dollars." : "Hm." }),
+      ({ prompt }) => ({ say: /900 dollars/.test(prompt.situation) ? "For fifty it is 900 dollars." : "Hm." }),
+    ],
+  });
+  await stage.begin();
+  await stage.says("A table for four. And what would it be for fifty?", 350);
+  await stage.says("By the window please", 5000);
+  assert.match(stage.reply, /900 dollars[\s\S]*A table for 4, 40 dollars\?$/);
+});
+
+test("work in the background does not swallow the answer they are waiting for", async () => {
+  let filed = 0;
+  const seats = ask("how many seats");
+  const quote = lookup("the quote", { needs: { seats }, do: async () => { await stage.clock.sleep(500); return "240 dollars"; } });
+  const file = act("file the quote", { needs: { seats, quote }, confirm: false, do: () => void filed++ });
+  const stage: Stage = new Stage(agent({ role: "x", can: { quote }, always: { file }, pace }), {
+    script: [{ say: "Let me look.", note: { want: "quote", facts: [fact("seats", "20")] } }, ({ prompt }) => ({ say: /240 dollars/.test(prompt.situation) ? "That is 240 dollars." : "Hm." })],
+  });
+  await stage.begin();
+  await stage.says("What would 20 seats cost?", 2000);
+  assert.equal(stage.reply, "Let me look. That is 240 dollars.");
+  assert.equal(filed, 1);
+});
+
+test("what-ifs that never answer do not use up the tries of the real thing", async () => {
+  const guests = ask("how many guests");
+  const price = lookup("the price", { needs: { guests }, do: ({ guests }) => (guests === "4" ? "40 dollars" : new Promise<string>(() => {})) });
+  const stage = new Stage(agent({ role: "x", can: { price }, pace }), {
+    script: [
+      { say: "Let me see.", note: { suppose: ["50", "60", "70"].map((n) => ({ fact: "price", given: [fact("guests", n, "fifty")] })) } },
+      { say: "I cannot find out." },
+      { note: { want: "price", facts: [fact("guests", "4", "four")] } },
+      ({ prompt }) => ({ say: /40 dollars/.test(prompt.situation) ? "It is 40 dollars." : "Hm." }),
+    ],
+  });
+  await stage.begin();
+  await stage.says("What would it be for fifty, or sixty, or seventy?", 40_000);
+  await stage.says("And for four?", 1000);
+  assert.equal(stage.reply, "It is 40 dollars.");
+});
+
+test("noting again what is known already is no mistake", async () => {
+  const pin = ask("their PIN", { secret: true, lasts: 300_000 });
+  const balance = lookup("the balance", { needs: { pin }, do: () => "12 dollars" });
+  const says = { say: "12 dollars.", note: { want: "balance", facts: [fact("pin", "4711")] } };
+  const stage = new Stage(agent({ role: "x", can: { balance }, pace }), { script: [says, { say: "12 dollars." }, { ...says, say: "At nine." }, ...many(quiet)] });
+  await stage.begin();
+  await stage.says("My PIN is 4711, what is my balance?", 1000);
+  await stage.says("When do you open?", 1000);
+  assert.equal(stage.model.requests.length, 3);
+  assert.deepEqual(stage.state.refused, []);
 });
 
 test("a what-if that never answers does not keep them from what they want", async () => {

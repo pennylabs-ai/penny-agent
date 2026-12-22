@@ -71,8 +71,11 @@ may be assumed, everything else has to be at least heard.
 values they had. So a correction needs no special handling. If they give another phone number, the patient record that
 was found with the old one no longer counts, nor do the visits that were looked up for that patient, nor the visit they
 picked. If they go back to the old number, all of that counts again, except what has expired or was looked up since.
-Their own answers and choices are more particular: once something they belonged to has changed, the model needs a new
-quote for them, so that "4" is not taken for the answer to the next problem as well.
+Their own answers are more particular: once something they belonged to has changed, the model needs a new quote for them,
+so that "4" is not taken for the answer to the next problem as well. A `pick` always belongs to its list, and here that
+would be a nuisance. If the list is looked up again and says something else, the model may pick from the new one by what
+they said before. It needs a new quote only if something else that the `pick` needs has changed, or if an act was done
+with that choice.
 
 Finished acts are different. What is done stays done when something is forgotten. It no longer counts for a want when
 the person has given another value for it.
@@ -144,6 +147,8 @@ Most of the time it does not come to that:
   talking, they are thrown away. Your code is never started on a guess.
 - Lookups run at the same time as each other and as the model. The engine waits for the ones that matter for the answer
   before it asks the model again, and not for those that work quietly in the background.
+- If a sentence breaks off and nobody interrupted it, the rest of that reply is dropped, and the model is asked to finish
+  what it was saying. Going on with the next sentence would leave a hole.
 - Acts are announced at once, because the person has just agreed to them.
 
 A filler is worth little when an answer is fast, and something when it is slow. In a study with 54 people and virtual

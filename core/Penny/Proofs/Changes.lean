@@ -52,12 +52,19 @@ def Event.ends : Event → Bool
   | .said _ _ _ | .pressed _ _ => true
   | _ => false
 
+/-- The model has handed in a note with this value. If it counts as heard, then the note comes with
+words that the person has used. -/
+def Noting (s : State) (fact : String) (value : Value) (trust : Trust) : Prop :=
+  ∃ t notes n, s.thought = some t ∧ t.notes = some notes ∧ n ∈ notes.all ∧ n.fact = fact
+    ∧ value.text = n.value.text
+    ∧ (trust = .heard → ∃ first, quoted s.talk first n.quote = true)
+
 /-- The ways in which the engine learns something, other than by a yes. -/
 inductive Origin (a : Agent) (e : Event) (s : State) (k : Known) : Prop
   /-- The model noted it, and never as more than what the person said. If it was picked, then it is
   one of the choices. -/
   | noted (f : Fact) (mem : f ∈ a.facts) (name : k.fact = f.name) (opens : f.open = true)
-      (trust : k.trust ≠ .verified)
+      (trust : k.trust ≠ .verified) (noting : Noting s k.fact k.value k.trust)
       (offered : ∀ list, f.how = .pick list → ∃ x ∈ s.known, x.fact = list
         ∧ ∃ item ∈ x.value.items, k.value = item.value)
   /-- Application code reported it. -/
@@ -78,8 +85,9 @@ inductive Origin (a : Agent) (e : Event) (s : State) (k : Known) : Prop
 not pass for verified, and if it was picked, then it is one of the choices. -/
 structure Supposed (a : Agent) (s : State) (k : Known) : Prop where
   low : k.trust ≠ .verified
+  noting : Noting s k.fact k.value k.trust
   plain : k.value.items = []
-  offered : ∃ f ∈ a.facts, k.fact = f.name ∧ ∀ list, f.how = .pick list →
+  offered : ∃ f ∈ a.facts, k.fact = f.name ∧ f.open = true ∧ ∀ list, f.how = .pick list →
     ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, k.value = item.value
 
 /-- Words of the person are never on their way: they stay what they were, and are only added when
@@ -157,6 +165,7 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   /-- The model is asked. If they have replied to a question, that is read by itself: the question as
   they heard it, and what they said since. The last of it may still be a guess. -/
   | think (s : State) (t : Thought) (prompt : Prompt) (x : Option Exchange) (unread : t.reading = none)
+      (blank : t.notes = none)
       (question : ∀ q, t.question = some q → a.wantsButton q.fact = false ∧ s.question = some q
         ∧ ∃ parts, parts ≠ [] ∧ x = some { question := q.text, reply := " ".intercalate parts }
           ∧ ∀ part ∈ parts, (∃ u ∈ s.talk, u.answers q.turn = true ∧ u.text = part)
@@ -167,6 +176,8 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   | mind (s : State) (t u : Thought) (thought : s.thought = some t) (id : u.id = t.id)
       (question : u.question = t.question ∨ u.question = none)
       (reading : u.reading = t.reading)
+      (notes : u.notes = t.notes ∨ u.notes = none
+        ∨ ∃ all, u.notes = some all ∧ e = .noted t.id all)
       (guess : (u.guess = t.guess ∧ u.draft = t.draft) ∨ (u.guess = none ∧ (u.question.isSome = true →
         ∃ plain seen, plain.isEmpty = false ∧ e = .said t.draft plain seen))) :
       Change a e 0 s { s with thought := some u }

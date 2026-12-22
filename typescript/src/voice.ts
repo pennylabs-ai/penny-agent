@@ -1,12 +1,14 @@
 import type * as core from "./core.ts";
 import type { Conversation, Output } from "./conversation.ts";
+import { upTo } from "./text.ts";
 
 /** Whatever turns text into sound: a speech provider, a phone line, a loudspeaker. */
 export interface Mouth {
   /**
    * Speaks the text, and resolves with the part that was really heard: all of it, or less if
-   * `signal` stopped it or something else went wrong. When in doubt, return less. Work is only done
-   * on what was surely heard.
+   * `signal` stopped it or something else went wrong. That part is a beginning of `text`, as it is
+   * written there, though spaces may differ. When in doubt, return less. Work is only done on what
+   * was surely heard.
    */
   speak(text: string, signal: AbortSignal): Promise<string>;
 }
@@ -18,17 +20,6 @@ export interface VoiceHooks extends Pick<Output, "handoff" | "leave"> {
 
 /** The pace of a phone call, where every second of silence counts. */
 export const voicePace: core.Pace = { first: 800, again: 6000, limit: 15_000, quiet: 9000, nudges: 2 };
-
-/** Spaces make no sound, so nobody needs to give them back exactly. */
-const size = (text: string): number => text.replaceAll(/\s+/g, "").length;
-
-/** The beginning of `text` that is as long as what was `heard`, with its own spaces. */
-function upTo(text: string, heard: string): string {
-  const sounds = [...text.matchAll(/\S/g)];
-  const last = sounds[Math.min(size(heard), sounds.length) - 1];
-  if (last === undefined) return "";
-  return last === sounds.at(-1) ? text : text.slice(0, last.index + 1);
-}
 
 /**
  * Plays a conversation aloud. The ears are up to you: call `speaking`, `maybe` and `said` on the
@@ -87,8 +78,7 @@ export class Voice implements Output {
 
   #stopped(id: number): void {
     const heard = this.#heard.get(id) ?? "";
-    // If it is not closed, more of it may follow, and this part of it was still heard.
-    if (this.#closed.has(id)) this.#forget(id);
+    this.#forget(id);
     this.#conversation?.cut(id, heard);
   }
 
@@ -110,15 +100,15 @@ export class Voice implements Output {
     this.#playing = playing;
     let heard = "";
     try {
-      heard = await this.#mouth.speak(text, playing.signal);
+      heard = upTo(text, await this.#mouth.speak(text, playing.signal));
     } catch (error) {
       // If it was told to stop, this is how it did, and we take it that nothing more was heard.
       if (!playing.signal.aborted) return this.#broke(error);
     }
     this.#playing = undefined;
     this.#queue.shift();
-    this.#heard.set(id, (this.#heard.get(id) ?? "") + upTo(text, heard));
-    if (playing.signal.aborted || size(heard) < size(text)) {
+    this.#heard.set(id, (this.#heard.get(id) ?? "") + heard);
+    if (playing.signal.aborted || heard !== text) {
       this.#queue = this.#queue.filter((next) => next.id !== id);
       this.#stopped(id);
     }

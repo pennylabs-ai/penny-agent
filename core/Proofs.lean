@@ -28,8 +28,10 @@ guaranteed
   Penny.once
   Penny.no_repeat
   Penny.picked
-  Penny.look_inputs
+  Penny.last_word
   Penny.never_talks_over
+  Penny.look_stands
+  Penny.gather_stands
   Penny.Checked.named
   Penny.secrets_kept
   Penny.asides_kept
@@ -40,7 +42,7 @@ guaranteed
 ## The guarantees are about something
 
 An agent that passed the check, and a conversation in which an act is started with a yes. Without the
-yes it is not.
+yes it is not. And an agent with a secret, of which the model cannot tell which one of two it is.
 -/
 
 namespace Penny.Example
@@ -74,5 +76,51 @@ def started (reading : Reading) : List (String × List String) :=
 #guard started .yes == [("book", ["four", "yes"])]
 #guard started .other == []
 #guard started .no == []
+
+def guarded : Agent :=
+  { role := "You tell balances.", opening := "", fallback := "Sorry?"
+    facts := [
+      { name := "pin", about := "their PIN", how := .ask, secret := true },
+      { name := "balance", about := "the balance", how := .run {}
+        needs := [[[{ fact := "pin" }]]] }]
+    can := ["balance"] }
+
+def pin (digits : String) : Value := { data := digits, text := digits }
+
+/-- One PIN in place of the other. -/
+def exchanged : Disguise guarded where
+  swap fact v :=
+    if fact = "pin" then
+      if v.data = "1234" then pin "4711" else if v.data = "4711" then pin "1234" else v
+    else v
+  plain fact v h := by
+    split
+    · rename_i same; subst same; simp [Agent.isSecret, Agent.find, guarded] at h
+    · rfl
+  same fact v w := by
+    split
+    · repeat' split
+      all_goals simp_all [pin, eq_comm]
+    · rfl
+  limits f mem group hg way hw n hn v := by
+    have : n = { fact := "pin" } := by
+      rcases List.mem_cons.mp mem with rfl | mem
+      · simp [Fact.allNeeds] at hg
+      · rcases List.mem_cons.mp mem with rfl | mem
+        · simp only [Fact.allNeeds, List.mem_singleton] at hg
+          subst hg
+          rw [List.mem_singleton.mp hw] at hn
+          exact List.mem_singleton.mp hn
+        · cases mem
+    subst this
+    simp only [Test.passes, ↓reduceIte]
+    repeat' split
+    all_goals simp_all [pin]
+
+def knowing (digits : String) : State :=
+  { known := [{ fact := "pin", value := pin digits, trust := .heard, since := 0 }] }
+
+example : brief guarded (knowing "4711") = brief guarded (knowing "1234") :=
+  secrets_kept exchanged (knowing "1234")
 
 end Penny.Example

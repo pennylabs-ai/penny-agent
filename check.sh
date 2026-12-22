@@ -3,6 +3,8 @@
 # Run it after any change in core/. What it regenerates belongs in the same commit.
 set -euo pipefail
 cd "$(dirname "$0")"
+seed=${SEED:-$(date +%s)}
+unset SEED # The tests have a setting of the same name.
 stored=conformance/traces.jsonl.gz
 fresh=$(mktemp)
 trap 'rm -f "$fresh"' EXIT
@@ -19,8 +21,8 @@ echo "- the stored traces"
 gzip -dc "$stored" 2>/dev/null | cmp -s - "$fresh" || gzip -n -9 < "$fresh" > "$stored"
 
 echo "- types, the code in the docs, and tests"
+[ -d typescript/node_modules ] || (cd typescript && npm ci --silent)
 (cd typescript && npm run --silent check && npm test --silent)
 
-seed=${SEED:-$(date +%s)}
 echo "- new random conversations, in Lean and in TypeScript (SEED=$seed)"
-"$penny/traces" "$seed" 200 80 | node typescript/test/replay.ts | head -1
+"$penny/traces" "$seed" 200 80 | node typescript/test/replay.ts | grep -o ".* all the same"

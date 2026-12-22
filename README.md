@@ -96,9 +96,12 @@ wrong or manipulated, a person who lies, replies that come late or twice.
 - **One yes, one act.** There are never more acts started on a yes than there were yeses.
 - **No blind repeats.** If an act may have happened, because it failed halfway or timed out, it is not started again.
 - **Real choices.** What was picked is one of the items your code offered.
-- **Secrets.** At any moment the model would be shown the same if a secret value had another text, or if other words were
-  written in reference text that is locked. It can learn that a secret is known, and whether it met a condition.
-- **Turn-taking.** Once somebody starts to speak, nothing is said until they have finished. Not even a filler.
+- **Your last word.** What your application supplies or takes back holds. Nothing that is said brings back an old value.
+- **Secrets.** At any moment the model would be shown the same if a secret value were another one, or if other words were
+  written in reference text that is locked. It can learn that a secret is known, whether it met a condition, and whether
+  it has changed.
+- **Turn-taking.** Once somebody starts to speak, nothing is said until they have finished or pressed a button. Not even a
+  filler.
 
 What a proof like this does not cover matters just as much. The model's free speech can still be wrong. Whether spoken
 words were a yes is a model's reading, unless you ask for a button. And the proofs are about the Lean core, not about the
@@ -197,13 +200,14 @@ npm install ../penny-agent/typescript
 ## Work on Penny
 
 The engine is in [`core/`](core), the SDK in [`typescript/`](typescript). `typescript/src/core.ts` is generated; do not
-edit it. You need [Lean](https://lean-lang.org/install/) as well as Node. After a change, run
+edit it. You need [Lean](https://lean-lang.org/install/) as well as Node 24. After a change, run
 
 ```bash
 ./check.sh
 ```
 
 It checks the proofs, renders the core, runs every test, and compares Lean and TypeScript on new random conversations.
+The first time it also installs the packages in `typescript/`.
 
 ## Licence
 

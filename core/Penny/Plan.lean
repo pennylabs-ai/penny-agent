@@ -87,12 +87,13 @@ def running (f : Fact) (s : State) : Bool :=
     r.fact == f.name && !r.aside && !r.late && (f.acts || current r.inputs s.known)
 
 /-- The attempts that count against the limit. If the author gave one, a "no" counts too, and so
-does work that is still on its way, or else several at once could get around it. -/
-def attempts (f : Fact) (w : Work) (s : State) : Nat :=
+does work that is still on its way, or else several at once could get around it. If not, what-ifs that
+came to nothing count only against another what-if (`aside`). -/
+def attempts (f : Fact) (w : Work) (aside : Bool) (s : State) : Nat :=
   let failed := s.failures.filter fun x => x.fact == f.name
   if w.tries.isSome then
     failed.length + (s.runs.filter fun r => r.fact == f.name && !r.late).length
-  else (failed.filter fun x => x.broke).length
+  else (failed.filter fun x => x.broke && (aside || !x.aside)).length
 
 def Work.limitOfTries (w : Work) : Nat := w.tries.getD 3
 
@@ -101,7 +102,7 @@ def blocked (a : Agent) (f : Fact) (w : Work) (s : State) : List Todo :=
   let failed := s.failures.filter fun x => x.fact == f.name
   if w.act && failed.any (fun x => x.broke) then
     [.stuck f.name "we cannot tell whether it went through, so it must not be done again"]
-  else if w.limitOfTries ≤ attempts f w s then
+  else if w.limitOfTries ≤ attempts f w false s then
     if failed.length < w.limitOfTries then [.busy f.name]
     else [.stuck f.name (((failed.getLast?).map fun x => x.reason).getD "it cannot be done")]
   else

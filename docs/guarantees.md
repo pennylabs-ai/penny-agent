@@ -24,32 +24,34 @@ About a whole conversation:
 
 | Theorem | In words |
 |---|---|
-| `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from a button that was pressed. Never from a model. |
+| `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from a button that was pressed. Never from a model. A value that passes for *heard* is a yes, or a model noted it with a quote of words that the person had really said by then. |
 | `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else, and the reply was made of what the person really said after we began to ask. The yes belongs to exactly the values that the act is handed: if one of them had changed since, the yes would be gone. Which of them the question says aloud is the subject of `Checked.named`. |
 | `button` | If the question wants a button, nothing but the button of that question counts. |
 | `once` | At no point have more acts been started on a yes than yeses have come in. This is a count. That each act has a yes of its own is tested. |
 | `no_repeat` | Before an act is started again, every earlier start of it was answered with a clear "done" or "no". An error or a timeout is not an answer. |
 | `picked` | What was picked is one of the items that your code offered, with your value for it. This also holds for a what-if. |
-| `never_talks_over` | From the moment somebody starts to speak until they have finished, nothing is said, not even a filler, whatever else happens. |
+| `last_word` | When your application has supplied a value for a `given` fact, or has taken it back, your code is handed just that value, or none at all, until your application says something else. Nothing that a person or a model says brings back what was there before. |
+| `never_talks_over` | From the moment somebody starts to speak until they have finished, or have pressed a button, nothing is said, not even a filler, whatever else happens. |
 
 About one moment, in any state, or about the configuration:
 
 | Theorem | In words |
 |---|---|
 | `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it, unless it is secret. What was looked up, given or is secret need not be named, so write a price into the question if they should know it. |
-| `look_inputs` | Nothing that is known outlives a value that it was made from. Only finished acts stay done when something is forgotten. |
-| `secrets_kept` | If the secret values that are known had other texts, the prompt would be the same. |
+| `look_stands`, `gather_stands` | Nothing that is known, and nothing that your code is handed, outlives a value that it was made from, or one that this was made from, all the way down. Only finished acts stay done when something is forgotten. |
+| `secrets_kept` | Put other secret values in place of the ones that the engine remembers, wherever it keeps them, and the prompt is the same, letter for letter. The others only have to meet the same conditions, and be the same as each other where the first ones were. |
 | `asides_kept`, `lines_kept` | The same goes for what the model is told of a what-if, and for the lines that the engine says. |
 | `locks_hold` | If other words were written in the reference texts whose needs are not met, the prompt would be the same. |
 
-A secret can still show in what happens because of it: that it is known, whether it met a condition, and whatever your
-code makes of it. If `do` puts a PIN into the result of a lookup that is not secret, the model sees it there.
+A secret can still show in what happens because of it: that it is known, whether it met a condition, whether it is the
+same as before, and whatever your code makes of it. If `do` puts a PIN into the result of a lookup that is not secret, the model sees it there.
 
 When a model asks "what if" with `suppose`, the lookup behind it runs with values that are only supposed. `gate` holds
 there too, and none of those values passes for verified. An act is never started that way.
 
 A theorem can be true for a boring reason, for example because nothing is ever started. So `Proofs.lean` also runs an
-agent for which a table is booked when the reply is read as a yes, and not when it is read as anything else.
+agent for which a table is booked when the reply is read as a yes, and not when it is read as anything else. And it takes
+an agent with a secret PIN, and shows that the prompt is the same for two different ones.
 
 ## What is tested, and not proved
 
@@ -62,7 +64,7 @@ words. It is written by hand and small, and it is tested with a scripted model a
 run every time. One sends 1,500 conversations through the core alone, with events that come twice, late or not at all.
 The other plays 300 through everything: a model that notes nonsense or is down, a voice that falls silent, a screen that
 is gone, code that fails, and somebody who interrupts and presses keys. It compares what was done and what counts as
-heard with what really came out.
+heard with what really came out, and it checks that nobody is left waiting for the rest of an answer.
 
 **That nothing is left out of a reply.** It is proved that the model which reads a yes gets words that the person said
 after the question. That it gets all of them is tested. So "yes" is not read without the "but not on Friday" that came

@@ -6,6 +6,7 @@ import {
   no, noteTool, number, type Output, pick, say, ScriptedModel, systemClock, Voice,
 } from "../src/index.ts";
 import { notesOf } from "../src/conversation.ts";
+import { upTo } from "../src/text.ts";
 import { Choices, valueOf } from "../src/define.ts";
 import type { Line } from "../src/scripted.ts";
 import { FakeClock, Stage } from "./stage.ts";
@@ -130,8 +131,9 @@ test("what was heard of a reply stays on record when a later part of it fails", 
   chat.begin();
   chat.said("How is my account?");
   await clock.pass(100);
-  assert.equal(chat.state.talk.at(-1)!.text, shown.join(""));
-  assert.match(shown.join(""), /^Your balance is 12 dollars\. /);
+  // What came after the gap is not said, and the model goes on from there.
+  assert.deepEqual(shown, ["Your balance is 12 dollars. ", "Hm."]);
+  assert.deepEqual(chat.state.talk.slice(-2).map((t) => [t.text, t.hearing]), [["Your balance is 12 dollars. ", "cut"], ["Hm.", "heard"]]);
 
   const played: string[] = [];
   const voice = new Voice({ speak: async (text) => { const heard = text.includes("?") || text.includes("Call") ? text : text.slice(0, 12); played.push(heard); await clock.sleep(50); return heard; } });
@@ -140,8 +142,97 @@ test("what was heard of a reply stays on record when a later part of it fails", 
   call.begin();
   call.said("How is my account?");
   await clock.pass(1000);
-  assert.equal(call.state.talk.at(-1)!.text, played.join(""));
+  assert.deepEqual(call.state.talk.filter((t) => t.who === "agent").map((t) => t.text), played);
   assert.ok(played.length > 1);
+});
+
+test("a reply that breaks off is finished, whether or not the note was there already", async () => {
+  // A line that drops out in the last sentence, while the note is still being written.
+  const clock = new FakeClock();
+  const spoken: string[] = [];
+  const voice = new Voice({ speak: async (text) => { const heard = spoken.length === 0 ? text.slice(0, 8) : text; spoken.push(heard); await clock.sleep(heard.length * 50); return heard; } });
+  let calls = 0;
+  const model = {
+    async *reply() {
+      if (++calls === 1) yield { kind: "text" as const, text: "We are open from nine to five." };
+      else yield { kind: "text" as const, text: "From nine to five." };
+      yield { kind: "spoken" as const };
+      await clock.sleep(1000);
+      yield { kind: "note" as const, input: {} };
+    },
+    read: async () => "other" as const,
+  };
+  const talk = voice.attach(new Conversation(agent({ role: "x" }), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("When are you open?");
+  await clock.pass(5000);
+  assert.equal(spoken[0], "We are o");
+  assert.equal(spoken.at(-1), "From nine to five.");
+});
+
+test("when an output fails, what it is still saying can be stopped, and only that is on record", async () => {
+  const clock = new FakeClock();
+  const played: string[] = [];
+  let playing = "";
+  let began = 0;
+  let closed: number[] = [];
+  let stop = (_: boolean) => {};
+  const talk: Conversation = new Conversation(agent({ role: "x" }), {
+    model: new ScriptedModel([{ say: "Let me have a look at that. We are open from nine to five." }, { say: "Hm." }]),
+    clock,
+    onError: () => {},
+    output: {
+      say(id, text) {
+        if (playing !== "") throw new Error("the captions are full");
+        playing = text;
+        began = clock.now();
+        const cancel = clock.at(began + text.length * 50, () => stop(false));
+        stop = (early) => {
+          cancel();
+          const heard = early ? text.slice(0, Math.floor((clock.now() - began) / 50)) : text;
+          played.push(heard);
+          playing = "";
+          if (early) talk.cut(id, heard);
+          else talk.heard(id);
+        };
+      },
+      close: (id) => void closed.push(id),
+      hush: () => stop(true),
+    },
+  });
+  talk.begin();
+  talk.said("When are you open?");
+  await clock.pass(500);
+  talk.speaking();
+  await clock.pass(100);
+  assert.equal(playing, "", "it has stopped");
+  assert.deepEqual(played, ["Let me hav"]);
+  assert.deepEqual(talk.state.talk.filter((t) => t.who === "agent").map((t) => [t.text, t.hearing]), [["Let me hav", "cut"]]);
+  assert.deepEqual(closed, [...new Set(closed)], "each is closed once");
+  assert.equal(closed.length, 1);
+});
+
+test("only words that were really said count as heard", () => {
+  assert.equal(upTo("Shall I pay $1250 to Anna?", "Shall I pay one thousand two hundred and fifty"), "Shall I pay");
+  assert.equal(upTo("Shall  I\n pay 5?", " Shall I pay 5"), "Shall  I\n pay 5");
+  assert.equal(upTo("Great 👍🏽 we are open.", "Great we are"), "Great 👍🏽 we are");
+  assert.equal(upTo("Great 👍🏽", "Great"), "Great 👍🏽");
+  assert.equal(upTo("Zoë is here", "Zoe\u0308 is"), "Zoë is");
+  assert.equal(upTo("Yes.", "Yes. And more"), "Yes.");
+  assert.equal(upTo("Yes.", ""), "");
+});
+
+test("a yes counts for nothing if the mouth reports other words than the values", async () => {
+  const { paid, pay } = payer("Shall I pay {amount} to Anna Schmidt?");
+  const clock = new FakeClock();
+  const voice = new Voice({ speak: async (text) => { await clock.sleep(100); return text.replace("$900 to Anna Schmidt?", "nine hundred dollars and"); } });
+  const talk = voice.attach(new Conversation(agent({ role: "x", can: { pay } }), { model: new ScriptedModel([asks, ...quiet(9)], { read: () => "yes" }), output: voice, clock }));
+  talk.begin();
+  talk.said("Pay the 900");
+  await clock.pass(110);
+  talk.said("yes yes");
+  await clock.pass(2000);
+  assert.deepEqual(paid, []);
 });
 
 test("a mouth that changes the spaces has said the values all the same", async () => {

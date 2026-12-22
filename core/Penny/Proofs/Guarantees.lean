@@ -44,7 +44,8 @@ theorem holds (ok : Checked a) (events : List (Time × Event)) :
   refine play_induction (I := Holds a) (J := fun log e _ s => Holds a (during log e s) s)
     ?_ ?_ ?_ (fun _ _ _ _ _ h => h) events
   · exact {
-      talk := by simp, theirs := by simp, question := by simp, thought := by simp, known := by simp, runs := by simp
+      talk := by simp, theirs := by simp, question := by simp, thought := by simp, notes := by simp
+      known := by simp, runs := by simp
       failures := by simp, fresh := by simp, single := by simp, started := by simp
       past := .nil }
   · intro log e s h
@@ -65,16 +66,19 @@ theorem handed (ok : Checked a) {events : List (Time × Event)} {before : List E
 /-! ## 1. The gate -/
 
 /-- **Application code runs only when everything it needs is met**, by the very values that it is
-handed: known, trusted enough, and within the limits. Every value that passes for verified came from
-the application, or from a button that the person pressed, or is a line that they heard. -/
+handed: trusted enough, and within the limits. Every value that passes for verified came from the
+application, or from a button that the person pressed, or is a line that they heard. Every value that
+passes for heard is a yes, or was noted with words that the person had really used. -/
 theorem gate (ok : Checked a) {events : List (Time × Event)} {before : List Entry} {fact : String}
     {inputs : List Input} (h : Started a events before fact inputs) :
     (∃ f, a.find fact = some f ∧ ∀ group ∈ f.allNeeds, ∃ way ∈ group, ∀ n ∈ way, ∃ i ∈ inputs,
         i.fact = n.fact ∧ i.trust.covers n.trust = true ∧ n.test.passes i.value = true)
-      ∧ ∀ i ∈ inputs, i.trust = .verified → Vouched a before i.fact i.value := by
+      ∧ (∀ i ∈ inputs, i.trust = .verified → Vouched a before i.fact i.value)
+      ∧ ∀ i ∈ inputs, i.trust = .heard →
+          a.isConfirm i.fact = true ∨ Quoted before i.fact i.value := by
   have h := handed ok h
   obtain ⟨f, find, met⟩ := h.met
-  refine ⟨⟨f, find, fun group hg => ?_⟩, h.sure⟩
+  refine ⟨⟨f, find, fun group hg => ?_⟩, h.sure, h.said⟩
   obtain ⟨way, hw, met⟩ := List.any_eq_true.mp (List.all_eq_true.mp met group hg)
   refine ⟨way, hw, fun n hn => ?_⟩
   obtain ⟨i, hi, good⟩ := List.any_eq_true.mp (List.all_eq_true.mp met n hn)
@@ -322,7 +326,256 @@ theorem picked (ok : Checked a) {events : List (Time × Event)} {before : List E
     ∃ v, Vouched a before list v ∧ ∃ item ∈ v.items, i.value = item.value :=
   (handed ok h).pick i hi f list find how
 
-/-! ## 6. It never talks over anyone -/
+/-! ## After the end -/
+
+theorem finish_over (now : Time) (f : Fact) (w : Work) (r : Run) (value : Value) (s : State) :
+    (finish a now f w r value s).over = s.over ∧ (finish a now f w r value s).out = s.out := by
+  unfold finish; exact ⟨rfl, rfl⟩
+
+theorem onRan_over (now : Time) (id : Nat) (outcome : Outcome) (s : State) :
+    (onRan a now id outcome s).over = s.over ∧ (onRan a now id outcome s).out = s.out := by
+  unfold onRan
+  dsimp only
+  repeat' split
+  all_goals first | exact ⟨rfl, rfl⟩ | exact finish_over ..
+
+/-- After the end nothing more is said. -/
+theorem step_over {now : Time} {e : Event} {s : State} (over : s.over = true) :
+    (step a now e s).over = true ∧ (step a now e s).out = [] := by
+  unfold step
+  dsimp only
+  rw [ite_eq_left over]
+  split
+  · rw [(onRan_over ..).1, (onRan_over ..).2]; exact ⟨over, rfl⟩
+  · exact ⟨over, rfl⟩
+
+/-! ## 6. The application has the last word -/
+
+/-- `value` is all that is known about `fact`, and all that has been handed out in this step. -/
+structure Last (fact : String) (value : Option Value) (s : State) : Prop where
+  known : ∀ k ∈ s.known, k.fact = fact → value = some k.value
+  out : ∀ id name inputs, .run id name inputs ∈ s.out →
+    ∀ i ∈ inputs, i.fact = fact → value = some i.value
+
+/-- Only the application can say something else about a fact that it supplies. -/
+theorem change_last (ok : Checked a) {e : Event} {before : List Entry} {n : Nat} {s t : State}
+    {fact : String} {value : Option Value} {f : Fact} (find : a.find fact = some f)
+    (how : f.how = .given) (other : ∀ v, e = .told fact (some v) → value = some v)
+    (h : Holds a (during before e s) s) (c : Change a e n s t) (l : Last fact value s) :
+    Last fact value t := by
+  have more : ∀ x : Effect, (∀ id name inputs, x ≠ .run id name inputs) →
+      ∀ id name inputs, .run id name inputs ∈ s.out ++ [x] →
+        ∀ i ∈ inputs, i.fact = fact → value = some i.value := by
+    intro x plain id name inputs mem
+    rcases List.mem_append.mp mem with mem | mem
+    · exact l.out id name inputs mem
+    · exact absurd (List.mem_singleton.mp mem).symm (plain id name inputs)
+  have learned : ∀ k : Known, (k.fact = fact → value = some k.value) →
+      ∀ x ∈ learn s.known k, x.fact = fact → value = some x.value := by
+    intro k good x hx
+    rcases learn_mem hx with rfl | hx
+    · exact good
+    · exact l.known x hx.1
+  have asked : ∀ {q : Question} {k : Known} {turn : Nat} {words text : String} {heard : Event},
+      Asked a q.fact q.inputs turn words text heard → k.fact = q.fact → k.fact ≠ fact := by
+    rintro q k turn words text heard ⟨g, line, button, find', how', _⟩ same rfl
+    rw [← same, find] at find'; cases find'
+    rw [how] at how'; cases how'
+  cases c with
+  | other same => exact ⟨by rw [same.known]; exact l.known, by rw [same.out]; exact l.out⟩
+  | signal _ x minor => exact ⟨l.known, more x (by rintro _ _ _ rfl; cases minor)⟩
+  | say => exact ⟨l.known, more _ (by simp)⟩
+  | voice => exact ⟨l.known, more _ (by simp)⟩
+  | think => exact ⟨l.known, more _ (by simp)⟩
+  | launch _ g r known find' id name new met real acts looks =>
+    constructor
+    · intro k hk
+      cases act : g.acts with
+      | true =>
+        obtain ⟨_, _, rfl, _⟩ := acts act
+        exact l.known k (forget_mem hk).1
+      | false => rw [looks act] at hk; exact l.known k hk
+    · intro id name inputs mem i hi same
+      rcases List.mem_append.mp mem with mem | mem
+      · exact l.out id name inputs mem i hi same
+      · cases List.mem_singleton.mp mem
+        obtain ⟨k, hk, fact', value', _⟩ := real i hi
+        rw [← value']
+        rcases hk with hk | supposed
+        · exact l.known k hk (fact'.trans same)
+        · obtain ⟨g', mem, name, opens, _⟩ := supposed.offered
+          have : a.find fact = some g' := by rw [← same, ← fact', name]; exact ok.unique mem
+          rw [find] at this; cases this
+          simp [Fact.open, how] at opens
+  | learn _ k origin =>
+    refine ⟨learned k fun same => ?_, l.out⟩
+    cases origin with
+    | noted g mem name opens =>
+      have : a.find fact = some g := by rw [← same, name]; exact ok.unique mem
+      rw [find] at this; cases this
+      simp [Fact.open, how] at opens
+    | found r mem name first event real g how' work =>
+      rw [same, find] at how'; cases how'
+      simp [Fact.work, how] at work
+    | told t mem saying line first event g words found how' =>
+      rw [same, find] at found; cases found
+      rw [how] at how'; cases how'
+    | given g found how' event =>
+      exact other _ (by rw [event, same])
+  | forget _ keep => exact ⟨fun k hk => l.known k (List.mem_filter.mp hk).1, l.out⟩
+  | retire _ facts =>
+    refine ⟨fun k hk same => ?_, l.out⟩
+    obtain ⟨x, hx, fact', value', _⟩ := retire_mem hk
+    rw [← value']; exact l.known x hx (fact'.trans same)
+  | pressed _ q k question event fact' inputs trust soft =>
+    obtain ⟨words, heard, put, _⟩ := h.question q question
+    exact ⟨learned k fun same => absurd same (asked put fact'), l.out⟩
+  | agreed _ x q k thought question yes sure fact' inputs trust soft =>
+    obtain ⟨_, words, heard, prompt, parts, put, _⟩ := h.thought x q thought question
+    exact ⟨learned k fun same => absurd same (asked put fact'), l.out⟩
+  | _ => exact ⟨l.known, l.out⟩
+
+theorem changes_last (ok : Checked a) {e : Event} {before : List Entry} {n : Nat} {s t : State}
+    {fact : String} {value : Option Value} {f : Fact} (find : a.find fact = some f)
+    (how : f.how = .given) (other : ∀ v, e = .told fact (some v) → value = some v)
+    (cs : Changes a e n s t) (h : Holds a (during before e s) s) (l : Last fact value s) :
+    Holds a (during before e t) t ∧ Last fact value t := by
+  induction cs with
+  | refl => exact ⟨h, l⟩
+  | tail _ c ih =>
+    obtain ⟨h, l⟩ := ih h l
+    exact ⟨change_holds ok h c, change_last ok find how other h c l⟩
+
+theorem changes_hold (ok : Checked a) {e : Event} {before : List Entry} {n : Nat} {s t : State}
+    (cs : Changes a e n s t) (h : Holds a (during before e s) s) : Holds a (during before e t) t := by
+  induction cs with
+  | refl => exact h
+  | tail _ c ih => exact change_holds ok (ih h) c
+
+/-- What was handed out in a step, `Last` or after the end. -/
+def Settled (fact : String) (value : Option Value) (s : State) : Prop :=
+  s.over = true ∨ ∀ k ∈ s.known, k.fact = fact → value = some k.value
+
+/-- What a step hands out of `fact` is `value`. -/
+def Hands (fact : String) (value : Option Value) (out : List Effect) : Prop :=
+  ∀ id name inputs, .run id name inputs ∈ out → ∀ i ∈ inputs, i.fact = fact → value = some i.value
+
+theorem enter_holds {log : List Entry} {s : State} (h : Holds a log s) (e : Event) :
+    Holds a (during log e { s with out := [] }) { s with out := [] } := by
+  rw [during_first rfl]
+  exact (h.did (.took e) (by simp)).outs []
+
+theorem step_last (ok : Checked a) {now : Time} {e : Event} {log : List Entry} {s : State}
+    {fact : String} {value : Option Value} {f : Fact} (find : a.find fact = some f)
+    (how : f.how = .given) (other : ∀ v, e ≠ .told fact v) (h : Holds a log s)
+    (l : Settled fact value s) :
+    Settled fact value (step a now e s) ∧ Hands fact value (step a now e s).out := by
+  by_cases over : s.over = true
+  · obtain ⟨still, out⟩ := step_over (a := a) (now := now) (e := e) over
+    exact ⟨.inl still, by rw [out]; simp [Hands]⟩
+  · have l : Last fact value { s with out := [] } := ⟨l.resolve_left over, by simp⟩
+    obtain ⟨n, _, cs⟩ := step_changes a now e s
+    have := (changes_last ok find how (fun v same => absurd same (other _)) cs (enter_holds h e) l).2
+    exact ⟨.inr this.known, this.out⟩
+
+/-- The step in which the application says it. -/
+theorem step_told (ok : Checked a) {now : Time} {log : List Entry} {s : State}
+    {fact : String} {value : Option Value} {f : Fact} (find : a.find fact = some f)
+    (how : f.how = .given) (h : Holds a log s) :
+    Settled fact value (step a now (.told fact value) s)
+      ∧ Hands fact value (step a now (.told fact value) s).out := by
+  by_cases over : s.over = true
+  · obtain ⟨still, out⟩ := step_over (a := a) (now := now) (e := .told fact value) over
+    exact ⟨.inl still, by rw [out]; simp [Hands]⟩
+  have name := (Agent.find_mem find).2
+  have start : Last fact value
+      (absorb a now (.told fact value) (expire a now { s with out := [] })) := by
+    unfold absorb onTold
+    dsimp only
+    rw [find]
+    dsimp only
+    cases value with
+    | some v =>
+      rw [how]
+      refine ⟨fun k hk same => ?_, by simp [expire]⟩
+      rcases learn_mem hk with rfl | hk
+      · rfl
+      · exact absurd (same.trans name.symm) hk.2
+    | none =>
+      rw [how]
+      refine ⟨fun k hk same => ?_, by simp [expire]⟩
+      have := (forget_mem hk).2
+      rw [name] at this
+      simp [same] at this
+  obtain ⟨_, _, took⟩ := absorb_changes (a := a) (now := now) (.told fact value)
+    (expire a now { s with out := [] }) rfl
+  have held := changes_hold ok took (before := log)
+    (changes_hold ok (.one (.forget _ _)) (enter_holds h (.told fact value)))
+  have later : ∀ {n t}, Changes a (.told fact value) n
+      (absorb a now (.told fact value) (expire a now { s with out := [] })) t →
+      Last fact value t := fun cs =>
+    (changes_last ok find how (by intro v same; cases same; rfl) cs held start).2
+  suffices last : Last fact value (step a now (.told fact value) s) from ⟨.inr last.known, last.out⟩
+  unfold step
+  dsimp only
+  rw [ite_eq_right over]
+  generalize absorb a now (.told fact value) (expire a now { s with out := [] }) = u at later ⊢
+  have late := overdue_changes (a := a) (now := now) (e := .told fact value) u
+  generalize overdue a now u = v at late ⊢
+  split
+  · exact later late
+  · have shelved : Changes a (.told fact value) 0 v (shelve a v) := .same {}
+    generalize shelve a v = w at shelved ⊢
+    generalize 2 * a.facts.length + w.receipts.length + w.wants.length + 4 = fuel
+    have driven := drive_changes (a := a) (now := now) (e := .told fact value) fuel w
+    exact later (.then_ late (.then_ shelved (.then_ driven (rest_changes _))))
+
+/-- **The application has the last word.** From the moment it supplies a value, or takes it back,
+application code is handed just that value for this fact, or none at all, until the application says
+something else. Nothing that the person or the model says can bring back what was there before. -/
+theorem last_word (ok : Checked a) (events later : List (Time × Event)) (now : Time) {fact : String}
+    (value : Option Value) {f : Fact} (find : a.find fact = some f) (how : f.how = .given)
+    (quiet : ∀ x ∈ later, ∀ v, x.2 ≠ .told fact v) :
+    ∃ since, (play a (events ++ (now, .told fact value) :: later)).2 = (play a events).2 ++ since
+      ∧ ∀ id name inputs, .did (.run id name inputs) ∈ since →
+          ∀ i ∈ inputs, i.fact = fact → value = some i.value := by
+  have go : ∀ (later : List (Time × Event)) (sofar : State × List Entry), Holds a sofar.2 sofar.1 →
+      Settled fact value sofar.1 → (∀ x ∈ later, ∀ v, x.2 ≠ .told fact v) →
+      ∃ since, (later.foldl (playOne a) sofar).2 = sofar.2 ++ since
+        ∧ ∀ id name inputs, .did (.run id name inputs) ∈ since →
+            ∀ i ∈ inputs, i.fact = fact → value = some i.value := by
+    intro later
+    induction later with
+    | nil => exact fun sofar _ _ _ => ⟨[], by simp⟩
+    | cons x rest ih =>
+      intro sofar h l quiet
+      obtain ⟨still, hands⟩ := step_last ok (now := x.1) find how (quiet x (by simp)) h l
+      obtain ⟨_, _, cs⟩ := step_changes a x.1 x.2 sofar.1
+      obtain ⟨since, same, good⟩ := ih (playOne a sofar x)
+        (changes_hold ok cs (enter_holds h x.2)) still fun y hy => quiet y (by simp [hy])
+      refine ⟨.took x.2 :: (step a x.1 x.2 sofar.1).out.map .did ++ since, ?_, ?_⟩
+      · rw [List.foldl_cons, same]; simp [playOne]
+      · intro id name inputs mem
+        rcases List.mem_append.mp mem with mem | mem
+        · exact hands id name inputs (by simpa using mem)
+        · exact good id name inputs mem
+  have h := holds ok events
+  unfold play at h ⊢
+  rw [List.foldl_append, List.foldl_cons]
+  generalize events.foldl (playOne a) ({}, []) = sofar at h ⊢
+  obtain ⟨still, hands⟩ := step_told ok (now := now) (value := value) find how h
+  obtain ⟨_, _, cs⟩ := step_changes a now (.told fact value) sofar.1
+  obtain ⟨since, same, good⟩ := go later (playOne a sofar (now, .told fact value))
+    (changes_hold ok cs (enter_holds h _)) still quiet
+  refine ⟨.took (.told fact value) :: (step a now (.told fact value) sofar.1).out.map .did ++ since,
+    ?_, ?_⟩
+  · rw [same]; simp [playOne]
+  · intro id name inputs mem
+    rcases List.mem_append.mp mem with mem | mem
+    · exact hands id name inputs (by simpa using mem)
+    · exact good id name inputs mem
+
+/-! ## 7. It never talks over anyone -/
 
 def Silent (out : List Effect) : Prop := ∀ id text, .say id text ∉ out
 
@@ -362,27 +615,6 @@ theorem changes_silent {e : Event} {n : Nat} {s t : State} (cs : Changes a e n s
 /-- They are talking, or the conversation is over. -/
 def Hush (s : State) : Prop := s.person = true ∨ s.over = true
 
-theorem finish_over (now : Time) (f : Fact) (w : Work) (r : Run) (value : Value) (s : State) :
-    (finish a now f w r value s).over = s.over ∧ (finish a now f w r value s).out = s.out := by
-  unfold finish; exact ⟨rfl, rfl⟩
-
-theorem onRan_over (now : Time) (id : Nat) (outcome : Outcome) (s : State) :
-    (onRan a now id outcome s).over = s.over ∧ (onRan a now id outcome s).out = s.out := by
-  unfold onRan
-  dsimp only
-  repeat' split
-  all_goals first | exact ⟨rfl, rfl⟩ | exact finish_over ..
-
-/-- After the end nothing more is said. -/
-theorem step_over {now : Time} {e : Event} {s : State} (over : s.over = true) :
-    (step a now e s).over = true ∧ (step a now e s).out = [] := by
-  unfold step
-  dsimp only
-  rw [ite_eq_left over]
-  split
-  · rw [(onRan_over ..).1, (onRan_over ..).2]; exact ⟨over, rfl⟩
-  · exact ⟨over, rfl⟩
-
 theorem step_hush {now : Time} {e : Event} {s : State} (more : e.ends = false) (h : Hush s) :
     Hush (step a now e s) ∧ Silent (step a now e s).out := by
   by_cases over : s.over = true
@@ -407,16 +639,21 @@ theorem step_speaking {now : Time} {s : State} :
     have first := changes_silent silent (by simp [Silent, expire])
     have next := changes_silent (overdue_changes (a := a) (now := now) (e := .speaking)
       (absorb a now .speaking (expire a now { s with out := [] }))) first.1
+    have person := next.2 rfl start
+    have silent := next.1
     unfold step
     dsimp only
     rw [ite_eq_right over]
+    generalize overdue a now _ = v at person silent ⊢
     split
-    · exact next.2 rfl start
-    · exact (changes_silent (.then_ (drive_changes (e := .speaking) _ _) (rest_changes _)) next.1).2
-        rfl (next.2 rfl start)
+    · exact person
+    · have shelved : Changes a .speaking 0 v (shelve a v) := .same {}
+      generalize shelve a v = w at shelved ⊢
+      exact (changes_silent (.then_ shelved (.then_ (drive_changes _ _) (rest_changes _))) silent).2
+        rfl person
 
 /-- **It never talks over anyone.** From the moment the person starts to speak nothing is said, not
-even a filler, until they have finished, whatever else comes in meanwhile. -/
+even a filler, until they have finished or pressed a button, whatever else comes in meanwhile. -/
 theorem never_talks_over (events later : List (Time × Event)) (now : Time)
     (more : ∀ x ∈ later, x.2.ends = false) :
     ∃ since, (play a (events ++ (now, .speaking) :: later)).2 = (play a events).2 ++ since

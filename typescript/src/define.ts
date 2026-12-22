@@ -51,7 +51,7 @@ type At<W, K> = W extends unknown ? (K extends keyof W ? ValueOf<W[K]> : never) 
 type Some<W> = { readonly [K in KeysOf<W>]?: At<W, K> };
 
 /** What `do` receives: the value of every fact it needs, under the same name. For an `either`, it
- * is an object with those of its facts that are known and meet their condition. */
+ * is an object with the facts of every way that holds. */
 export type Values<N extends Needs> = { readonly [K in keyof N]: ValueOf<N[K]> };
 
 /** What is left of a value once it has been stored as JSON: a `Date` becomes a string. */
@@ -335,13 +335,10 @@ export function agent(options: AgentOptions): Agent {
 
   /** What has to hold for `need`: all of these. */
   const needsOf = (name: string, need: Need): core.Need[] => {
-    const conditions = Array.isArray(need) ? (need as Condition<any>[]) : [need as Fact<any> | Condition<any>];
+    const conditions = conditionsOf(need);
     if (conditions.length === 0) problems.push(`${name} has an empty list of conditions`);
-    return conditions.map((x) => {
-      const maker = ("test" in x ? x.fact : x) as Maker;
-      add(name, maker);
-      return { fact: name, trust: trustOf(maker.made), test: "test" in x ? x.test : { kind: "holds" } };
-    });
+    for (const x of conditions) add(name, makerOf(x));
+    return coreNeeds(name, need);
   };
 
   /** Adds a fact after everything it needs, so that the list is in a useful order. */
@@ -524,13 +521,28 @@ const decode = (data: string): unknown => {
   return typeof value === "object" && value !== null && listed in value ? new Choices(value[listed] as []) : value;
 };
 
+const conditionsOf = (need: Need): readonly (Fact<any> | Condition<any>)[] =>
+  Array.isArray(need) ? (need as Condition<any>[]) : [need as Fact<any> | Condition<any>];
+
+const makerOf = (x: Fact<any> | Condition<any>): Maker => ("test" in x ? x.fact : x) as Maker;
+
+/** What the core has to check for one need. */
+const coreNeeds = (name: string, need: Need): core.Need[] =>
+  conditionsOf(need).map((x) => ({
+    fact: name,
+    trust: trustOf(makerOf(x).made),
+    test: "test" in x ? x.test : { kind: "holds" },
+  }));
+
 /** @internal The arguments of `do`, from the values that the core says it may use. */
 export function valuesOf(needs: Needs, inputs: readonly core.Input[]): Record<string, unknown> {
   const known = new Map(inputs.map((i) => [i.fact, i.value.data]));
   const pickOut = (names: readonly string[]): Record<string, unknown> =>
     Object.fromEntries(names.flatMap((n) => (known.has(n) ? [[n, decode(known.get(n)!)]] : [])));
+  const holds = (way: Way): boolean =>
+    Object.entries(way).every(([name, x]) => coreNeeds(name, x).every((n) => core.needMetBy(n, inputs)));
   const labels = Object.entries(needs).flatMap(([name, need]) =>
-    "ways" in need ? [[name, pickOut(need.ways.flatMap((way) => Object.keys(way)))]] : [],
+    "ways" in need ? [[name, pickOut(need.ways.filter(holds).flatMap((way) => Object.keys(way)))]] : [],
   );
   return { ...pickOut(Object.keys(needs)), ...Object.fromEntries(labels) };
 }

@@ -4,37 +4,86 @@ import Penny.Proofs.Evidence
 # The model cannot be made to tell what it was never told
 
 These theorems are about how words are made, at any moment of any conversation. The prompt is made
-from the notebook, and the text of a value gets into the notebook's other parts in two ways only: in
-the results of what-ifs, and in the lines that the engine says. In none of the three does it make a
-difference what the text of a secret value is. And the prompt is the same, letter for letter, if
-every reference text whose needs are not met is empty.
+from the notebook, and a value gets into the notebook's other parts in two ways only: in the results
+of what-ifs, and in the lines that the engine says. In none of the three does it make a difference
+what a secret value is. And the prompt is the same, letter for letter, if every reference text whose
+needs are not met is empty.
 -/
 
 namespace Penny
 
 /-! ## Secret values -/
 
-/-- Blots out what a secret value says. That it is known, and whether two of them are the same, is
-still there. -/
-def Known.blot (a : Agent) (k : Known) : Known :=
-  if a.isSecret k.fact then { k with value := { k.value with text := "", items := [] } } else k
+/-- Other values in place of the secret ones. All that has to stay is what the engine goes by: which
+of them are the same, and which of the limits in the configuration they meet. -/
+structure Disguise (a : Agent) where
+  swap : String → Value → Value
+  plain : ∀ fact v, a.isSecret fact = false → swap fact v = v
+  same : ∀ fact v w, (swap fact v).data = (swap fact w).data ↔ v.data = w.data
+  limits : ∀ f ∈ a.facts, ∀ group ∈ f.allNeeds, ∀ way ∈ group, ∀ n ∈ way, ∀ v,
+    n.test.passes (swap n.fact v) = n.test.passes v
 
-def Deed.blot (a : Agent) (d : Deed) : Deed :=
-  if a.isSecret d.fact then { d with value := { d.value with text := "", items := [] } } else d
-
-def State.blot (a : Agent) (s : State) : State :=
-  { s with known := s.known.map (Known.blot a), deeds := s.deeds.map (Deed.blot a) }
-
-section
 variable {a : Agent}
 
-theorem blot_same (k : Known) : (k.blot a).fact = k.fact ∧ (k.blot a).trust = k.trust
-    ∧ (k.blot a).inputs = k.inputs ∧ (k.blot a).firm = k.firm ∧ (k.blot a).spent = k.spent
-    ∧ (k.blot a).value.data = k.value.data ∧ (k.blot a).value.number = k.value.number := by
-  unfold Known.blot; split <;> simp
+def Input.wear (d : Disguise a) (i : Input) : Input := { i with value := d.swap i.fact i.value }
 
-theorem alive_blot (known : List Known) : ∀ (fuel : Nat) (fact : String),
-    alive fuel (known.map (Known.blot a)) fact = (alive fuel known fact).map (Known.blot a) := by
+def Known.wear (d : Disguise a) (k : Known) : Known :=
+  { k with value := d.swap k.fact k.value, inputs := k.inputs.map (Input.wear d) }
+
+def Run.wear (d : Disguise a) (r : Run) : Run :=
+  { r with inputs := r.inputs.map (Input.wear d), roots := r.roots.map (Input.wear d) }
+
+def Failure.wear (d : Disguise a) (x : Failure) : Failure :=
+  { x with inputs := x.inputs.map (Input.wear d) }
+
+def Deed.wear (d : Disguise a) (x : Deed) : Deed :=
+  { x with value := d.swap x.fact x.value, inputs := x.inputs.map (Input.wear d) }
+
+def Question.wear (d : Disguise a) (q : Question) : Question :=
+  { q with inputs := q.inputs.map (Input.wear d) }
+
+/-- Everything that the engine remembers, with other secrets. What has been said stays as it is. -/
+def State.wear (d : Disguise a) (s : State) : State :=
+  { s with
+    known := s.known.map (Known.wear d)
+    runs := s.runs.map (Run.wear d)
+    failures := s.failures.map (Failure.wear d)
+    deeds := s.deeds.map (Deed.wear d)
+    question := s.question.map (Question.wear d)
+    asked := s.asked.map (Question.wear d)
+    declined := s.declined.map (Question.wear d) }
+
+section
+variable (d : Disguise a)
+
+theorem swap_same (fact : String) (v w : Value) :
+    ((d.swap fact v).data == (d.swap fact w).data) = (v.data == w.data) := by
+  rw [Bool.eq_iff_iff]; simp [d.same]
+
+theorem any_same {α : Type} {p q : α → Bool} : ∀ {l : List α}, (∀ x ∈ l, p x = q x) →
+    l.any p = l.any q
+  | [], _ => rfl
+  | x :: rest, h => by
+    rw [List.any_cons, List.any_cons, h x (by simp), any_same fun y hy => h y (by simp [hy])]
+
+theorem all_same {α : Type} {p q : α → Bool} : ∀ {l : List α}, (∀ x ∈ l, p x = q x) →
+    l.all p = l.all q
+  | [], _ => rfl
+  | x :: rest, h => by
+    rw [List.all_cons, List.all_cons, h x (by simp), all_same fun y hy => h y (by simp [hy])]
+
+theorem filterMap_same {α β : Type} {g h : α → Option β} : ∀ {l : List α}, (∀ x ∈ l, g x = h x) →
+    l.filterMap g = l.filterMap h
+  | [], _ => rfl
+  | x :: rest, same => by
+    rw [List.filterMap_cons, List.filterMap_cons, same x (by simp),
+      filterMap_same fun y hy => same y (by simp [hy])]
+
+theorem look_name {known : List Known} {fact : String} {k : Known} (h : look known fact = some k) :
+    k.fact = fact := (look_mem h).2
+
+theorem alive_wear (known : List Known) : ∀ (fuel : Nat) (fact : String),
+    alive fuel (known.map (Known.wear d)) fact = (alive fuel known fact).map (Known.wear d) := by
   intro fuel
   induction fuel with
   | zero => intro fact; rfl
@@ -42,101 +91,174 @@ theorem alive_blot (known : List Known) : ∀ (fuel : Nat) (fact : String),
     intro fact
     unfold alive
     rw [List.find?_map]
-    have : ((fun k : Known => k.fact == fact) ∘ Known.blot a) = fun k => k.fact == fact := by
-      funext k; simp [blot_same]
+    have : ((fun k : Known => k.fact == fact) ∘ Known.wear d) = fun k => k.fact == fact := rfl
     rw [this]
     cases known.find? fun k => k.fact == fact with
     | none => rfl
     | some k =>
-      simp only [Option.map_some, (blot_same k).2.2.1, (blot_same k).2.2.2.1,
-        (blot_same k).2.2.2.2.1, ih]
-      have go : ∀ c d : Bool, c = d → (if c = true then some (k.blot a) else none)
-          = (if d = true then some k else none).map (Known.blot a) := by
-        rintro c _ rfl; split <;> rfl
+      have go : ∀ b c : Bool, b = c → (if b = true then some (k.wear d) else none)
+          = (if c = true then some k else none).map (Known.wear d) := by
+        rintro b _ rfl; split <;> rfl
       refine go _ _ ?_
-      congr 2; funext i
-      cases alive fuel known i.fact <;> simp [blot_same]
+      change (!k.spent && (k.inputs.map (Input.wear d)).all fun i =>
+        match alive fuel (known.map (Known.wear d)) i.fact with
+        | some x => x.value.data == i.value.data
+        | none => k.firm) = _
+      rw [List.all_map]
+      congr 1
+      refine all_same fun i _ => ?_
+      dsimp only [Function.comp, Input.wear]
+      rw [ih]
+      cases below : alive fuel known i.fact with
+      | none => rfl
+      | some x =>
+        have name : x.fact = i.fact := by simpa using List.find?_some (alive_find below)
+        dsimp only [Option.map_some, Known.wear]
+        rw [name, swap_same]
 
-theorem look_blot (known : List Known) (fact : String) :
-    look (known.map (Known.blot a)) fact = (look known fact).map (Known.blot a) := by
-  unfold look; rw [List.length_map]; exact alive_blot known _ fact
+theorem look_wear (known : List Known) (fact : String) :
+    look (known.map (Known.wear d)) fact = (look known fact).map (Known.wear d) := by
+  unfold look; rw [List.length_map]; exact alive_wear d known _ fact
 
-theorem holds_blot (known : List Known) (n : Need) :
-    n.holds (known.map (Known.blot a)) = n.holds known := by
+/-- Some fact of the agent needs this. -/
+def Agent.needs (a : Agent) (n : Need) : Prop :=
+  ∃ f ∈ a.facts, ∃ group ∈ f.allNeeds, ∃ way ∈ group, n ∈ way
+
+theorem holds_wear (known : List Known) {n : Need} (needed : a.needs n) :
+    n.holds (known.map (Known.wear d)) = n.holds known := by
+  obtain ⟨f, hf, group, hg, way, hw, hn⟩ := needed
   unfold Need.holds
-  rw [look_blot]
-  cases look known n.fact with
+  rw [look_wear]
+  cases looked : look known n.fact with
   | none => rfl
   | some k =>
-    simp only [Option.map_some, (blot_same k).2.1]
-    congr 1
-    unfold Test.passes
-    split <;> simp [blot_same]
+    dsimp only [Option.map_some, Known.wear]
+    rw [look_name looked, d.limits f hf group hg way hw n hn]
 
-theorem ready_blot (known : List Known) (f : Fact) :
-    f.ready (known.map (Known.blot a)) = f.ready known := by
-  unfold Fact.ready; simp only [holds_blot]
+theorem ready_wear (known : List Known) {f : Fact} (mem : f ∈ a.facts) :
+    f.ready (known.map (Known.wear d)) = f.ready known :=
+  all_same fun group hg => any_same fun way hw => all_same fun _ hn =>
+    holds_wear d known ⟨f, mem, group, hg, way, hw, hn⟩
 
-theorem current_blot (known : List Known) (inputs : List Input) :
-    current inputs (known.map (Known.blot a)) = current inputs known := by
+theorem current_wear (known : List Known) (inputs : List Input) :
+    current (inputs.map (Input.wear d)) (known.map (Known.wear d)) = current inputs known := by
   unfold current
-  congr; funext i
-  rw [look_blot]
-  cases look known i.fact <;> simp [blot_same]
+  rw [List.all_map]
+  refine all_same fun i _ => ?_
+  dsimp only [Function.comp, Input.wear]
+  rw [look_wear]
+  cases looked : look known i.fact with
+  | none => rfl
+  | some k =>
+    dsimp only [Option.map_some, Known.wear]
+    rw [look_name looked, swap_same]
 
-theorem factHolds_blot (s : State) (f : Fact) : f.holds (s.blot a) = f.holds s := by
-  unfold Fact.holds State.blot
+theorem factHolds_wear (s : State) {f : Fact} (mem : f ∈ a.facts) : f.holds (s.wear d) = f.holds s := by
+  unfold Fact.holds State.wear
   dsimp only
-  rw [look_blot, ready_blot]
+  rw [look_wear, ready_wear d _ mem]
   split <;> simp
 
-theorem todoLine_blot (s : State) (f : Fact) : todoLine f (s.blot a) = todoLine f s := by
-  unfold todoLine refusedLine wornLine State.blot
-  simp only [current_blot]
+theorem refusedLine_wear (s : State) (f : Fact) : refusedLine f (s.wear d) = refusedLine f s := by
+  unfold refusedLine State.wear
+  dsimp only
+  rw [List.any_map]
+  refine any_same fun q _ => ?_
+  dsimp only [Function.comp, Question.wear]
+  rw [current_wear]
 
-theorem settledWork_blot (s : State) (f : Fact) :
-    settledWork a f (s.blot a) = settledWork a f s := by
-  unfold settledWork running blocked attempts State.blot
-  simp only [current_blot]
+theorem wornLine_wear (s : State) (f : Fact) : wornLine f (s.wear d) = wornLine f s := by
+  unfold wornLine State.wear
+  dsimp only
+  rw [List.filter_map, List.length_map]
+  have : ((fun q : Question => q.fact == f.name && current q.inputs (s.known.map (Known.wear d)))
+      ∘ Question.wear d) = fun q => q.fact == f.name && current q.inputs s.known := by
+    funext q; dsimp only [Function.comp, Question.wear]; rw [current_wear]
+  rw [this]
 
-theorem finalStep_blot (s : State) (f : Fact) : finalStep f (s.blot a) = finalStep f s := by
+theorem todoLine_wear (s : State) (f : Fact) : todoLine f (s.wear d) = todoLine f s := by
+  unfold todoLine
+  rw [refusedLine_wear, wornLine_wear]
+  have : ((s.wear d).question.map fun q => q.fact == f.name)
+      = s.question.map fun q => q.fact == f.name := by
+    unfold State.wear; dsimp only; rw [Option.map_map]; rfl
+  rw [this]
+  rfl
+
+theorem running_wear (s : State) (f : Fact) : running f (s.wear d) = running f s := by
+  unfold running State.wear
+  dsimp only
+  rw [List.any_map]
+  refine any_same fun r _ => ?_
+  dsimp only [Function.comp, Run.wear]
+  rw [current_wear]
+
+theorem lasting_wear (inputs : List Input) :
+    lasting a (inputs.map (Input.wear d)) = (lasting a inputs).map (Input.wear d) := by
+  unfold lasting; rw [List.filter_map]; rfl
+
+theorem blocked_wear (s : State) (f : Fact) (w : Work) :
+    blocked a f w (s.wear d) = blocked a f w s := by
+  have failed : ((s.wear d).failures.filter fun x => x.fact == f.name)
+      = (s.failures.filter fun x => x.fact == f.name).map (Failure.wear d) := by
+    unfold State.wear; dsimp only; rw [List.filter_map]; rfl
+  have tried : attempts f w false (s.wear d) = attempts f w false s := by
+    unfold attempts
+    dsimp only
+    rw [failed, List.length_map, List.filter_map, List.length_map]
+    have : ((s.wear d).runs.filter fun r => r.fact == f.name && !r.late)
+        = (s.runs.filter fun r => r.fact == f.name && !r.late).map (Run.wear d) := by
+      unfold State.wear; dsimp only; rw [List.filter_map]; rfl
+    rw [this, List.length_map]
+    rfl
+  unfold blocked
+  dsimp only
+  rw [tried, failed]
+  generalize (s.failures.filter fun x => x.fact == f.name) = l
+  rw [List.any_map, List.length_map, List.getLast?_map, Option.map_map, List.find?_map]
+  have : ((fun x : Failure => !x.broke && !x.again && current (lasting a x.inputs) (s.wear d).known)
+      ∘ Failure.wear d) = fun x => !x.broke && !x.again && current (lasting a x.inputs) s.known := by
+    funext x
+    dsimp only [Function.comp, Failure.wear, State.wear]
+    rw [lasting_wear, current_wear]
+  rw [this]
+  cases l.find? fun x => !x.broke && !x.again && current (lasting a x.inputs) s.known <;> rfl
+
+theorem settledWork_wear (s : State) (f : Fact) :
+    settledWork a f (s.wear d) = settledWork a f s := by
+  unfold settledWork
+  simp only [running_wear, blocked_wear]
+
+theorem finalStep_wear (s : State) (f : Fact) : finalStep f (s.wear d) = finalStep f s := by
   unfold finalStep
-  simp only [todoLine_blot]
+  simp only [todoLine_wear]
 
-theorem unfit_blot {known : List Known} {fact : String} {k : Known} {g : Fact}
-    (h : look known fact = some k) (find : a.find fact = some g) :
-    g.unfit (k.blot a).value = g.unfit k.value := by
-  have name : k.fact = fact := by
-    unfold look alive at h
-    split at h
-    · cases h
-    · rename_i x found
-      split at h
-      · cases h; simpa using List.find?_some found
-      · cases h
-  unfold Fact.unfit
+theorem isSecret_of {fact : String} {f : Fact} (find : a.find fact = some f) :
+    a.isSecret fact = f.secret := by simp [Agent.isSecret, find]
+
+theorem unfit_wear {k : Known} {fact : String} {g : Fact} (name : k.fact = fact)
+    (find : a.find fact = some g) : g.unfit (k.wear d).value = g.unfit k.value := by
+  unfold Fact.unfit Known.wear
   cases secret : g.secret with
   | true => simp
   | false =>
-    have : k.blot a = k := by
-      unfold Known.blot
-      simp [Agent.isSecret, name, find, secret]
-    rw [this]
+    dsimp only
+    rw [name, d.plain fact k.value (by rw [isSecret_of find, secret])]
 
-theorem todo_blot (s : State) : ∀ (fuel : Nat) (name : String),
-    todo a (s.blot a) fuel name = todo a s fuel name := by
+theorem todo_wear (s : State) : ∀ (fuel : Nat) (name : String),
+    todo a (s.wear d) fuel name = todo a s fuel name := by
   intro fuel
   induction fuel with
   | zero => intro name; rfl
   | succ fuel ih =>
     intro name
     unfold todo
-    simp only [factHolds_blot, settledWork_blot, finalStep_blot,
-      show (s.blot a).known = s.known.map (Known.blot a) from rfl, holds_blot, look_blot, ih]
-    cases a.find name with
+    cases find : a.find name with
     | none => rfl
     | some f =>
+      have mem := (Agent.find_mem find).1
       dsimp only
+      rw [factHolds_wear d s mem, settledWork_wear, finalStep_wear]
       have go : ∀ x y : List Todo, x = y →
           (if f.holds s = true then []
             else if (!(settledWork a f s).isEmpty) = true then settledWork a f s
@@ -146,37 +268,45 @@ theorem todo_blot (s : State) : ∀ (fuel : Nat) (name : String),
             else if (!y.isEmpty) = true then y else finalStep f s) := by
         rintro x _ rfl; rfl
       refine go _ _ ?_
-      congr 1; funext group
+      rw [List.flatMap_def, List.flatMap_def]
+      congr 1
+      refine List.map_congr_left fun group hg => ?_
+      have holds : ∀ way ∈ group, ∀ n ∈ way, n.holds (s.wear d).known = n.holds s.known :=
+        fun way hw n hn => holds_wear d s.known ⟨f, mem, group, hg, way, hw, hn⟩
+      rw [any_same fun way hw => all_same fun n hn => holds way hw n hn]
       split
       · rfl
       · congr 1
-        refine List.map_congr_left fun way _ => ?_
+        refine List.map_congr_left fun way hw => ?_
         rw [List.flatMap_def, List.flatMap_def]
         congr 1
-        refine List.map_congr_left fun n _ => ?_
+        refine List.map_congr_left fun n hn => ?_
+        rw [holds way hw n hn]
         split
         · rfl
-        · cases looked : look s.known n.fact with
+        · rw [show (s.wear d).known = s.known.map (Known.wear d) from rfl, look_wear, ih]
+          cases looked : look s.known n.fact with
           | none => rfl
           | some k =>
             cases find : a.find n.fact with
             | none => rfl
-            | some g => simp only [Option.map_some, unfit_blot looked find]
+            | some g => simp only [Option.map_some, unfit_wear d (look_name looked) find]
 
-theorem plan_blot (s : State) (name : String) : plan a (s.blot a) name = plan a s name := by
-  unfold plan; rw [todo_blot]
+theorem plan_wear (s : State) (name : String) : plan a (s.wear d) name = plan a s name := by
+  unfold plan; rw [todo_wear]
 
-theorem missing_blot (s : State) : missing a (s.blot a) = missing a s := by
+theorem missing_wear (s : State) : missing a (s.wear d) = missing a s := by
   unfold missing focus
-  simp only [plan_blot]
+  simp only [plan_wear]
   rfl
 
-theorem knownLines_blot (s : State) : knownLines a (s.blot a) = knownLines a s := by
-  unfold knownLines State.blot
-  dsimp only
-  rw [← List.map_reverse, List.filterMap_map]
-  congr; funext k
-  simp only [Function.comp, (blot_same k).1, look_blot]
+theorem knownLines_wear (s : State) : knownLines a (s.wear d) = knownLines a s := by
+  unfold knownLines
+  rw [show (s.wear d).known = s.known.map (Known.wear d) from rfl, ← List.map_reverse,
+    List.filterMap_map]
+  refine filterMap_same fun k _ => ?_
+  dsimp only [Function.comp]
+  rw [show (k.wear d).fact = k.fact from rfl, look_wear]
   cases find : a.find k.fact with
   | none => rfl
   | some f =>
@@ -185,107 +315,94 @@ theorem knownLines_blot (s : State) : knownLines a (s.blot a) = knownLines a s :
     · cases looked : look s.known k.fact with
       | none => rfl
       | some x =>
-        have name : x.fact = k.fact := by
-          unfold look alive at looked
-          split at looked
-          · cases looked
-          · rename_i y found
-            split at looked
-            · cases looked; simpa using List.find?_some found
-            · cases looked
         simp only [Option.map_some]
         congr 1
-        unfold Known.brief
+        unfold Known.brief Known.wear
         cases secret : f.secret with
         | true => rfl
         | false =>
-          have : x.blot a = x := by
-            unfold Known.blot
-            simp [Agent.isSecret, name, find, secret]
-          rw [this]
+          dsimp only
+          rw [look_name looked, d.plain k.fact x.value (by rw [isSecret_of find, secret])]
     · rfl
 
-theorem deeds_blot (s : State) :
-    (s.blot a).deeds.map (deedLine a) = s.deeds.map (deedLine a) := by
-  unfold State.blot
+theorem deeds_wear (s : State) : (s.wear d).deeds.map (deedLine a) = s.deeds.map (deedLine a) := by
+  unfold State.wear
   dsimp only
   rw [List.map_map]
-  congr; funext d
-  unfold deedLine Deed.blot
-  cases secret : a.isSecret d.fact <;> simp [secret]
+  refine List.map_congr_left fun x _ => ?_
+  dsimp only [Function.comp]
+  unfold deedLine Deed.wear
+  cases secret : a.isSecret x.fact with
+  | true => simp
+  | false => simp [d.plain x.fact x.value secret]
 
-/-- **Secrets stay secret.** What the model is shown is the same whatever the texts of the secret
-values in the notebook are. -/
-theorem secrets_kept (s : State) : brief a (s.blot a) = brief a s := by
-  have situations : situation a (s.blot a) = situation a s := by
-    unfold situation openLines wantLines shelvedLines closingLines refusedLine wornLine
-    rw [knownLines_blot, deeds_blot, missing_blot]
-    simp only [plan_blot]
-    have ready : ∀ f : Fact, f.ready (s.blot a).known = f.ready s.known := fun f => ready_blot _ f
-    have same : ∀ inputs, current inputs (s.blot a).known = current inputs s.known :=
-      fun inputs => current_blot _ inputs
-    simp only [ready, same]
+/-- **Secrets stay secret.** What the model is shown is the same whatever the secret values are, in
+everything that the engine remembers. All that can be told from it is which limits they meet, and
+whether they are the same as before. -/
+theorem secrets_kept (s : State) : brief a (s.wear d) = brief a s := by
+  have situations : situation a (s.wear d) = situation a s := by
+    have opened : openLines a (s.wear d) = openLines a s := by
+      refine filterMap_same fun f mem => ?_
+      rw [show (s.wear d).known = s.known.map (Known.wear d) from rfl, ready_wear d _ mem]
+    have wants : wantLines a (s.wear d) = wantLines a s := by
+      unfold wantLines; simp only [plan_wear]; rfl
+    have shelved : shelvedLines a (s.wear d) = shelvedLines a s := by
+      unfold shelvedLines; simp only [refusedLine_wear, wornLine_wear]
+    have closing : closingLines a (s.wear d) = closingLines a s := by
+      unfold closingLines; simp only [missing_wear, plan_wear]; rfl
+    have question : questionLines a (s.wear d) = questionLines a s := by
+      unfold questionLines State.wear
+      dsimp only
+      cases s.question <;> rfl
+    unfold situation
+    rw [knownLines_wear, opened, deeds_wear, wants, shelved, closing, question]
     rfl
   unfold brief
   rw [situations]
   rfl
 
-/-- The same for the values that something was built from. -/
-def Input.blot (a : Agent) (i : Input) : Input :=
-  if a.isSecret i.fact then { i with value := { i.value with text := "", items := [] } } else i
-
-theorem blot_fact (i : Input) : (i.blot a).fact = i.fact := by
-  unfold Input.blot; split <;> rfl
-
-/-- **What-ifs keep them too.** The result of one is the same whatever the texts of the secret values
-are that it was looked up with. (A secret fact cannot itself be tried out.) -/
+/-- **What-ifs keep them too.** The result of one is the same whatever the secret values are that it
+was looked up with. (A secret fact cannot itself be tried out.) -/
 theorem asides_kept (r : Run) (result : String) :
-    asideLine a { r with inputs := r.inputs.map (Input.blot a) } result = asideLine a r result := by
-  have same : ((r.inputs.map (Input.blot a)).filter fun i => !a.isSecret i.fact)
+    asideLine a (r.wear d) result = asideLine a r result := by
+  have same : ((r.wear d).inputs.filter fun i => !a.isSecret i.fact)
       = r.inputs.filter fun i => !a.isSecret i.fact := by
+    unfold Run.wear
+    dsimp only
     rw [List.filter_map]
-    have : ((fun i : Input => !a.isSecret i.fact) ∘ Input.blot a) = fun i => !a.isSecret i.fact := by
-      funext i; simp only [Function.comp, blot_fact]
-    rw [this]
     refine (List.map_congr_left fun i hi => ?_).trans (List.map_id _)
     have plain := (List.mem_filter.mp hi).2
+    dsimp only [Function.comp, Input.wear] at plain
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at plain
-    simp [Input.blot, plain]
+    unfold Input.wear
+    rw [d.plain i.fact i.value plain]
+    rfl
   unfold asideLine
-  dsimp only
   rw [same]
+  rfl
 
 /-- A line that names no secret is the same whatever they are. -/
 theorem fill_kept {line : Line} (plain : ∀ p ∈ line, ∀ facts, p = .value facts →
     ∀ fact ∈ facts, a.isSecret fact = false) (inputs : List Input) :
-    fill line (inputs.map (Input.blot a)) = fill line inputs := by
-  have piece : ∀ p ∈ line, p.fill (inputs.map (Input.blot a)) = p.fill inputs := by
+    fill line (inputs.map (Input.wear d)) = fill line inputs := by
+  have piece : ∀ p ∈ line, p.fill (inputs.map (Input.wear d)) = p.fill inputs := by
     intro p hp
     cases p with
     | words text => rfl
     | value facts =>
       have same : facts.filterMap (fun fact =>
-            ((inputs.map (Input.blot a)).find? fun i => i.fact == fact).map fun i => i.value.text)
+            ((inputs.map (Input.wear d)).find? fun i => i.fact == fact).map fun i => i.value.text)
           = facts.filterMap fun fact =>
             (inputs.find? fun i => i.fact == fact).map fun i => i.value.text := by
-        have each : ∀ (l : List String) (g h : String → Option String), (∀ x ∈ l, g x = h x) →
-            l.filterMap g = l.filterMap h := by
-          intro l g h same
-          induction l with
-          | nil => rfl
-          | cons x rest ih =>
-            rw [List.filterMap_cons, List.filterMap_cons, same x (by simp),
-              ih fun y hy => same y (by simp [hy])]
-        refine each _ _ _ fun fact hf => ?_
+        refine filterMap_same fun fact hf => ?_
         rw [List.find?_map]
-        have : ((fun i : Input => i.fact == fact) ∘ Input.blot a) = fun i => i.fact == fact := by
-          funext i; simp only [Function.comp, blot_fact]
+        have : ((fun i : Input => i.fact == fact) ∘ Input.wear d) = fun i => i.fact == fact := rfl
         rw [this]
         cases found : inputs.find? fun i => i.fact == fact with
         | none => rfl
         | some i =>
           have name : i.fact = fact := by simpa using List.find?_some found
-          simp [Input.blot, name, plain _ hp facts rfl fact hf]
+          simp only [Option.map_some, Input.wear, name, d.plain fact i.value (plain _ hp facts rfl fact hf)]
       unfold Piece.fill
       dsimp only
       rw [same]
@@ -328,12 +445,11 @@ theorem gist_mem {line : Line} : ∀ p ∈ gist line, p ∈ line := by
   · exact go line {} (by simp) (by simp) fun _ h => h
 
 /-- **So do the lines that the engine says.** In an agent that passed the check every line comes out
-the same, and so does its part that has to get through, whatever the texts of the secret values
-are. -/
+the same, and so does its part that has to get through, whatever the secret values are. -/
 theorem lines_kept (ok : Checked a) {f : Fact} (mem : f ∈ a.facts) {line : Line} (its : line ∈ f.lines)
     (inputs : List Input) :
-    fill line (inputs.map (Input.blot a)) = fill line inputs
-      ∧ fill (gist line) (inputs.map (Input.blot a)) = fill (gist line) inputs := by
+    fill line (inputs.map (Input.wear d)) = fill line inputs
+      ∧ fill (gist line) (inputs.map (Input.wear d)) = fill (gist line) inputs := by
   unfold Checked Agent.problems at ok
   simp only [List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at ok
   have shape := ok.1.2 f mem
@@ -365,7 +481,7 @@ theorem lines_kept (ok : Checked a) {f : Fact} (mem : f ∈ a.facts) {line : Lin
     · split at sure
       · rename_i there; rw [ite_eq_left there] at each; cases each
       · cases sure
-  exact ⟨fill_kept plain inputs, fill_kept (fun p hp => plain p (gist_mem p hp)) inputs⟩
+  exact ⟨fill_kept d plain inputs, fill_kept d (fun p hp => plain p (gist_mem p hp)) inputs⟩
 
 /-! ## Texts that are still locked -/
 

@@ -37,6 +37,9 @@ theorem utter_changes (t : Turn) (s : State)
 theorem speak_changes (text : String) (s : State) : Changes a e 0 s (utter { text := text } s) :=
   utter_changes _ s (by simp)
 
+theorem voice_same (id : Nat) (text : String) (s : State) : (voice id text s).thought = s.thought := by
+  unfold voice; split <;> rfl
+
 theorem voice_changes (id : Nat) (text : String) (s : State) :
     Changes a e 0 s (voice id text s) := by
   unfold voice
@@ -110,7 +113,7 @@ def Offered (f : Fact) (value : Value) (s : State) : Prop :=
 
 theorem keep_changes (f : Fact) (mem : f ∈ a.facts) (opens : f.open = true) (value : Value)
     (trust : Trust) (low : trust ≠ .verified) (fresh : Bool) (s : State)
-    (offered : Offered f value s) : Changes a e 0 s (keep now f value trust fresh s) := by
+    (noting : Noting s f.name value trust) (offered : Offered f value s) : Changes a e 0 s (keep now f value trust fresh s) := by
   unfold keep
   dsimp only
   split
@@ -120,26 +123,52 @@ theorem keep_changes (f : Fact) (mem : f ∈ a.facts) (opens : f.open = true) (v
   · split
     · exact .refl s
     · split
-      · exact .one (.learn s _ (.noted f mem rfl opens low offered))
+      · exact .one (.learn s _ (.noted f mem rfl opens low noting offered))
       · exact refuse_changes _ s
 
+/-- This note is among those that the model has just handed in. -/
+def Taking (s : State) (n : Note) : Prop :=
+  ∃ t notes, s.thought = some t ∧ t.notes = some notes ∧ n ∈ notes.all
+
+/-- Their words are there, whether they are the latest or older ones that will do. -/
+theorem quoted_some {s : State} {old : Bool} {quote : String}
+    (h : (quoted s.talk s.latest quote || old && quoted s.talk 0 quote) = true) :
+    ∃ first, quoted s.talk first quote = true := by
+  rcases Bool.or_eq_true _ _ |>.mp h with h | h
+  · exact ⟨_, h⟩
+  · exact ⟨_, (Bool.and_eq_true _ _ |>.mp h).2⟩
+
+theorem Taking.noting {s : State} {n : Note} (h : Taking s n) {fact : String} (name : n.fact = fact)
+    {value : Value} (text : value.text = n.value.text) {trust : Trust}
+    (said : trust = .heard → ∃ first, quoted s.talk first n.quote = true) :
+    Noting s fact value trust := by
+  obtain ⟨t, notes, thought, handed, mem⟩ := h
+  exact ⟨t, notes, n, thought, handed, mem, name, text, said⟩
+
 theorem keepSaid_changes (f : Fact) (mem : f ∈ a.facts) (opens : f.open = true) (value : Value)
-    (quote : String) (old : Bool) (s : State) (offered : Offered f value s) :
-    Changes a e 0 s (keepSaid now f value quote old s) := by
+    (n : Note) (old : Bool) (s : State) (taking : Taking s n) (name : n.fact = f.name)
+    (text : value.text = n.value.text) (offered : Offered f value s) :
+    Changes a e 0 s (keepSaid now f value n.quote old s) := by
   unfold keepSaid
   dsimp only
   split
-  · exact keep_changes f mem opens _ _ (by simp) _ s offered
-  · split <;> exact refuse_changes _ s
+  · rename_i said
+    exact keep_changes f mem opens _ _ (by simp) _ s
+      (taking.noting name text fun _ => quoted_some said) offered
+  · split
+    · exact .refl s
+    · split <;> exact refuse_changes _ s
 
-theorem takeNote_changes (f : Fact) (mem : f ∈ a.facts) (n : Note) (s : State) :
-    Changes a e 0 s (takeNote now f n s) := by
+theorem takeNote_changes (f : Fact) (mem : f ∈ a.facts) (n : Note) (s : State) (taking : Taking s n)
+    (name : n.fact = f.name) : Changes a e 0 s (takeNote now f n s) := by
   unfold takeNote
   split
   · rename_i how
-    exact keep_changes f mem (by simp [Fact.open, how]) _ _ (by simp) _ s (by simp [Offered, how])
+    exact keep_changes f mem (by simp [Fact.open, how]) _ _ (by simp) _ s
+      (taking.noting name rfl (by simp)) (by simp [Offered, how])
   · rename_i how
-    exact keepSaid_changes f mem (by simp [Fact.open, how]) _ _ _ s (by simp [Offered, how])
+    exact keepSaid_changes f mem (by simp [Fact.open, how]) _ _ _ s taking name rfl
+      (by simp [Offered, how])
   · rename_i list how
     split
     · exact .refl s
@@ -147,26 +176,45 @@ theorem takeNote_changes (f : Fact) (mem : f ∈ a.facts) (n : Note) (s : State)
       split
       · exact refuse_changes _ s
       · rename_i item chosen
-        refine keepSaid_changes f mem (by simp [Fact.open, how]) _ _ _ s fun l h => ?_
+        have text : item.text = n.value.text := by simpa using List.find?_some chosen
+        refine keepSaid_changes f mem (by simp [Fact.open, how]) _ _ _ s taking name text fun l h => ?_
         have : list = l := by rw [how] at h; cases h; rfl
         subst this
         exact ⟨k, (look_mem found).1, (look_mem found).2, item, List.mem_of_find?_eq_some chosen, rfl⟩
   · exact refuse_changes _ s
 
-theorem foldl_changes {α : Type} (step : State → α → State) (all : List α) (s : State)
-    (each : ∀ x ∈ all, ∀ s, Changes a e 0 s (step s x)) :
-    Changes a e 0 s (all.foldl step s) := by
-  induction all generalizing s with
-  | nil => exact .refl s
-  | cons x rest ih =>
-    exact .then_ (each x (by simp) s) (ih _ fun y hy => each y (by simp [hy]))
+/-- Taking a note says nothing and ends no thought. -/
+theorem takeNote_same (f : Fact) (n : Note) (s : State) :
+    (takeNote now f n s).thought = s.thought ∧ (takeNote now f n s).talk = s.talk := by
+  unfold takeNote keepSaid keep insist refuse
+  dsimp only
+  repeat' split
+  all_goals exact ⟨rfl, rfl⟩
 
-theorem takeAll_changes (notes : List Note) (s : State) :
-    Changes a e 0 s (takeAll a now notes s) := by
-  refine foldl_changes _ _ s fun f mem s => ?_
+/-- One step after another, all of them while the model's notes `t` are being taken. -/
+theorem foldl_changes {α : Type} (step : State → α → State) (all : List α) {t : Option Thought}
+    (each : ∀ x ∈ all, ∀ s : State, s.thought = t →
+      Changes a e 0 s (step s x) ∧ (step s x).thought = t) :
+    ∀ s : State, s.thought = t →
+      Changes a e 0 s (all.foldl step s) ∧ (all.foldl step s).thought = t := by
+  induction all with
+  | nil => exact fun s same => ⟨.refl s, same⟩
+  | cons x rest ih =>
+    intro s same
+    obtain ⟨first, same⟩ := each x (by simp) s same
+    obtain ⟨more, same⟩ := ih (fun y hy => each y (by simp [hy])) _ same
+    exact ⟨.then_ first more, same⟩
+
+theorem takeAll_changes (notes : List Note) (s : State) (taking : ∀ n ∈ notes, Taking s n) :
+    Changes a e 0 s (takeAll a now notes s) ∧ (takeAll a now notes s).thought = s.thought := by
+  refine foldl_changes _ _ (fun f mem v same => ?_) s rfl
   split
-  · exact takeNote_changes f mem _ s
-  · exact .refl s
+  · rename_i n found
+    refine ⟨takeNote_changes f mem n v ?_ (by simpa using List.find?_some found),
+      (takeNote_same f n v).1.trans same⟩
+    obtain ⟨t, all, thought, rest⟩ := taking n (List.mem_of_find?_eq_some found)
+    exact ⟨t, all, same.trans thought, rest⟩
+  · exact ⟨.refl v, same⟩
 
 /-! ## Starting work -/
 
@@ -176,46 +224,52 @@ def Clear (f : Fact) (s : State) : Prop :=
     ∧ ∀ x ∈ s.failures, x.fact = f.name → x.broke = false
 
 /-- Notes bring in nothing but what is supposed. -/
-theorem takeAll_known (notes : List Note) (s : State) :
+theorem takeAll_known (notes : List Note) (s : State) (taking : ∀ n ∈ notes, Taking s n) :
     ∀ k ∈ (takeAll a now notes s).known, k ∈ s.known ∨ Supposed a s k := by
-  let Fine (t : State) : Prop := ∀ k ∈ t.known, k ∈ s.known ∨ Supposed a s k
+  let Fine (t : State) : Prop := (∀ k ∈ t.known, k ∈ s.known ∨ Supposed a s k) ∧ t.talk = s.talk
   have kept : ∀ (f : Fact) (value : Value) (trust : Trust) (fresh : Bool) (t : State), f ∈ a.facts →
-      trust ≠ .verified → value.items = [] →
+      f.open = true → trust ≠ .verified → Noting s f.name value trust → value.items = [] →
       (∀ list, f.how = .pick list →
         ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, value = item.value) →
       Fine t → Fine (keep now f value trust fresh t) := by
-    intro f value trust fresh t mem low plain offered fine k hk
-    unfold keep at hk
-    dsimp only at hk
-    split at hk
-    · split at hk <;> exact fine k hk
-    · split at hk
-      · exact fine k hk
-      · split at hk
-        · rcases learn_mem hk with rfl | hk
-          · exact .inr ⟨low, plain, f, mem, rfl, offered⟩
-          · exact fine k hk.1
-        · exact fine k hk
-  have said : ∀ (f : Fact) (value : Value) (quote : String) (old : Bool) (t : State), f ∈ a.facts →
-      value.items = [] →
+    intro f value trust fresh t mem opens low noting plain offered fine
+    unfold keep
+    dsimp only
+    split
+    · split <;> exact fine
+    · split
+      · exact fine
+      · split
+        · refine ⟨fun k hk => ?_, fine.2⟩
+          rcases learn_mem hk with rfl | hk
+          · exact .inr ⟨low, noting, plain, f, mem, rfl, opens, offered⟩
+          · exact fine.1 k hk.1
+        · exact fine
+  have said : ∀ (f : Fact) (value : Value) (n : Note) (old : Bool) (t : State), f ∈ a.facts →
+      f.open = true → n ∈ notes → n.fact = f.name → value.text = n.value.text → value.items = [] →
       (∀ list, f.how = .pick list →
         ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, value = item.value) →
-      Fine t → Fine (keepSaid now f value quote old t) := by
-    intro f value quote old t mem plain offered fine
+      Fine t → Fine (keepSaid now f value n.quote old t) := by
+    intro f value n old t mem opens hn name text plain offered fine
     unfold keepSaid
     dsimp only
     split
-    · exact kept _ _ _ _ t mem (by simp) plain offered fine
-    · split <;> exact fine
-  have noted : ∀ (f : Fact) (n : Note) (t : State), f ∈ a.facts → Fine t →
-      Fine (takeNote now f n t) := by
-    intro f n t mem fine
+    · rename_i words
+      refine kept _ _ _ _ t mem opens (by simp) ?_ plain offered fine
+      exact (taking n hn).noting name text fun _ => by rw [← fine.2]; exact quoted_some words
+    · split
+      · exact fine
+      · split <;> exact fine
+  have noted : ∀ (f : Fact) (n : Note) (t : State), f ∈ a.facts → n ∈ notes → n.fact = f.name →
+      Fine t → Fine (takeNote now f n t) := by
+    intro f n t mem hn name fine
     unfold takeNote
     split
     · rename_i how
-      exact kept _ _ _ _ t mem (by simp) rfl (by simp [how]) fine
+      exact kept _ _ _ _ t mem (by simp [Fact.open, how]) (by simp)
+        ((taking n hn).noting name rfl (by simp)) rfl (by simp [how]) fine
     · rename_i how
-      exact said _ _ _ _ t mem rfl (by simp [how]) fine
+      exact said _ _ _ _ t mem (by simp [Fact.open, how]) hn name rfl rfl (by simp [how]) fine
     · rename_i list how
       split
       · exact fine
@@ -223,11 +277,12 @@ theorem takeAll_known (notes : List Note) (s : State) :
         split
         · exact fine
         · rename_i item chosen
-          refine said _ _ _ _ t mem rfl (fun l h => ?_) fine
+          have text : item.text = n.value.text := by simpa using List.find?_some chosen
+          refine said _ _ _ _ t mem (by simp [Fact.open, how]) hn name text rfl (fun l h => ?_) fine
           have : list = l := by rw [how] at h; cases h; rfl
           subst this
           have choice := List.mem_of_find?_eq_some chosen
-          rcases fine x (look_mem found).1 with real | supposed
+          rcases fine.1 x (look_mem found).1 with real | supposed
           · exact ⟨x, real, (look_mem found).2, item, choice, rfl⟩
           · rw [supposed.plain] at choice; cases choice
     · exact fine
@@ -237,7 +292,9 @@ theorem takeAll_known (notes : List Note) (s : State) :
         | none => t) := by
     intro f t mem fine
     split
-    · exact noted f _ t mem fine
+    · rename_i n found
+      exact noted f n t mem (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)
+        fine
     · exact fine
   have all : ∀ (facts : List Fact) (t : State), (∀ f ∈ facts, f ∈ a.facts) → Fine t →
       Fine (facts.foldl (fun s f =>
@@ -250,7 +307,7 @@ theorem takeAll_known (notes : List Note) (s : State) :
     | cons f rest ih =>
       intro t mem fine
       exact ih _ (fun g hg => mem g (by simp [hg])) (one f t (mem f (by simp)) fine)
-  exact all a.facts s (fun _ h => h) fun k hk => .inl hk
+  exact (all a.facts s (fun _ h => h) ⟨fun k hk => .inl hk, rfl⟩).1
 
 theorem launch_changes (f : Fact) (found : a.find f.name = some f) (known : List Known)
     (aside : Bool) (s : State) (real : known = s.known ∨ f.acts = false)
@@ -308,7 +365,20 @@ theorem start_changes (f : Fact) (found : a.find f.name = some f) (s : State) (c
     · exact .refl _
   · exact .refl _
 
-theorem suppose_changes (x : Suppose) (s : State) : Changes a e 0 s (suppose a now s x) := by
+theorem launch_same (f : Fact) (known : List Known) (aside : Bool) (s : State) :
+    (launch a now f known aside s).thought = s.thought := by
+  unfold launch
+  dsimp only
+  split <;> rfl
+
+theorem suppose_same (x : Suppose) (s : State) : (suppose a now s x).thought = s.thought := by
+  unfold suppose refuse
+  dsimp only
+  repeat' split
+  all_goals first | rfl | exact launch_same ..
+
+theorem suppose_changes (x : Suppose) (s : State) (taking : ∀ n ∈ x.given, Taking s n) :
+    Changes a e 0 s (suppose a now s x) := by
   unfold suppose
   split
   · exact refuse_changes _ s
@@ -331,7 +401,7 @@ theorem suppose_changes (x : Suppose) (s : State) : Changes a e 0 s (suppose a n
         · exact refuse_changes _ s
         · dsimp only
           split
-          · exact launch_changes f found _ true s (.inr looks) (takeAll_known _ s) (fun _ => looks)
+          · exact launch_changes f found _ true s (.inr looks) (takeAll_known _ s taking) (fun _ => looks)
               fun acts => by simp [looks] at acts
           · exact refuse_changes _ s
 

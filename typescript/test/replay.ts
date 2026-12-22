@@ -4,7 +4,9 @@
  *
  *   lake exe traces 7 400 80 | node typescript/test/replay.ts
  */
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import * as core from "../src/core.ts";
 import { div, has, mod, takeWhile } from "../src/prelude.ts";
@@ -109,7 +111,7 @@ export async function replay(lines: Iterable<string> | AsyncIterable<string>): P
   return tally;
 }
 
-if (import.meta.main) {
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const tally = await replay(createInterface({ input: process.stdin }));
   if (tally.steps === 0) throw new Error("no steps came in");
   console.log(`${tally.steps} steps, all the same`, tally.seen);
