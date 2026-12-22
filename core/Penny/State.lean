@@ -1,0 +1,346 @@
+import Penny.Agent
+
+/-!
+# What the engine remembers
+
+The state is a value. Together with the agent it determines everything the engine does next, so a
+conversation can be stored, resumed, replayed and tested without a model or a microphone.
+-/
+
+namespace Penny
+
+/-- A value that something else was built from. -/
+structure Input where
+  fact : String
+  value : Value
+  trust : Trust
+deriving Repr, DecidableEq
+
+/-- A fact we know, with everything it was built from. -/
+structure Known where
+  fact : String
+  value : Value
+  trust : Trust
+  inputs : List Input := []
+  since : Time
+deriving Repr, DecidableEq
+
+/-- Application code that is running. -/
+structure Run where
+  id : Nat
+  fact : String
+  inputs : List Input
+  since : Time
+  /-- The person has been told that we are waiting for this. -/
+  told : Bool := false
+  /-- It took too long. We no longer wait, but a late result still counts. -/
+  late : Bool := false
+  /-- A what-if: the result is told to the model, and changes nothing that we know. -/
+  aside : Bool := false
+deriving Repr, DecidableEq
+
+structure Failure where
+  /-- The run that failed. -/
+  id : Nat
+  fact : String
+  inputs : List Input
+  reason : String
+  /-- It broke or took too long, as opposed to an answer of "no". For work that changes something
+  this means that we cannot tell whether it happened. -/
+  broke : Bool := false
+  /-- The person insists on the same values, so they may be tried again. It still counts as a try. -/
+  again : Bool := false
+deriving Repr, DecidableEq
+
+/-- Work that changed something, and that is done. -/
+structure Deed where
+  fact : String
+  inputs : List Input
+  value : Value
+  since : Time
+deriving Repr, DecidableEq
+
+inductive Speaker | person | agent
+deriving Repr, DecidableEq
+
+inductive Hearing
+  /-- On its way to the person. -/
+  | saying
+  | heard
+  /-- The person talked over it. `text` is only what they heard. -/
+  | cut
+deriving Repr, DecidableEq
+
+/-- One thing that was said. -/
+structure Turn where
+  id : Nat
+  who : Speaker
+  text : String
+  /-- The person's words in lower case and without punctuation, so that quotes can be found. -/
+  plain : String := ""
+  hearing : Hearing := .heard
+  /-- The `say` fact whose exact words these are. -/
+  line : Option String := none
+  inputs : List Input := []
+deriving Repr, DecidableEq
+
+/-- A line that asks for a yes, together with the values in it. -/
+structure Question where
+  /-- The turn in which it was put. -/
+  turn : Nat
+  fact : String
+  inputs : List Input
+  /-- They have said something since. Whether that was a yes is for a model to read. -/
+  replied : Bool := false
+deriving Repr, DecidableEq
+
+/-- Something the model noted down. -/
+structure Note where
+  fact : String
+  value : Value
+  /-- The person's own words for it, in the same plain form as `Turn.plain`. -/
+  quote : String := ""
+deriving Repr, DecidableEq
+
+/-- What a reply to a question amounts to. -/
+inductive Reading
+  /-- A clear yes to exactly that. -/
+  | yes
+  | no
+  /-- Anything else: a question, a condition, a correction, or something unrelated. -/
+  | other
+deriving Repr, DecidableEq
+
+/-- A question and the reply to it. It is read by itself, without the rest of the conversation, so
+that nothing said earlier can colour the reading. -/
+structure Exchange where
+  question : String
+  reply : String
+deriving Repr, DecidableEq
+
+/-- A lookup with other values than the ones we have: "and what would it be for fifty?" -/
+structure Suppose where
+  fact : String
+  given : List Note
+deriving Repr, DecidableEq
+
+/-- All that a model can hand to the engine besides words to say. -/
+structure Notes where
+  facts : List Note := []
+  want : Option String := none
+  drop : Option String := none
+  /-- The facts it has just asked them for. -/
+  asked : List String := []
+  suppose : List Suppose := []
+  /-- The person asked for a moment. -/
+  wait : Bool := false
+  /-- The person asked for a human. -/
+  human : Bool := false
+  /-- The person is done. -/
+  bye : Bool := false
+  /-- What the host could not make sense of, such as a date that is not one. -/
+  faults : List String := []
+deriving Repr, DecidableEq
+
+/-- A model call in progress. -/
+structure Thought where
+  id : Nat
+  since : Time
+  /-- The person's words so far, if we started before they had certainly finished. -/
+  guess : Option String := none
+  /-- We asked for a yes, and it is being read whether this was one. -/
+  question : Option Question := none
+  reading : Option Reading := none
+  /-- Words that are being held back until both of these are clear. -/
+  words : String := ""
+  /-- What is still to come is not spoken: they said yes, and the engine goes ahead. -/
+  muted : Bool := false
+  /-- What it was told is missing, and what it says it asked for. -/
+  shown : List String := []
+  asked : List String := []
+  /-- It has handed in its notes. Anything it says after that is ignored. -/
+  noted : Bool := false
+  /-- Its notes, while they are held back too. -/
+  notes : Option Notes := none
+  finished : Bool := false
+deriving Repr, DecidableEq
+
+/-- Nothing that comes of it may be heard or used yet. -/
+def Thought.held (t : Thought) : Bool :=
+  t.guess.isSome || (t.question.isSome && t.reading.isNone)
+
+/-- What the model is shown. -/
+structure Message where
+  who : Speaker
+  text : String
+deriving Repr, DecidableEq
+
+structure Prompt where
+  /-- The same for the whole conversation, so providers can cache it. -/
+  system : String
+  /-- Only ever grows, for the same reason. -/
+  messages : List Message
+  /-- Where things stand now. Goes last. -/
+  situation : String
+deriving Repr, DecidableEq
+
+/-- What the host has to do. -/
+inductive Effect
+  /-- Call the model, and stream back `spoke`, `noted` and `thought` with this id. If there is an
+  `exchange`, also have it read whether the reply is a yes, at the same time and by itself, and
+  report `read`. -/
+  | think (id : Nat) (prompt : Prompt) (exchange : Option Exchange)
+  /-- Abandon that model call. Nothing more follows under its id. -/
+  | forget (id : Nat)
+  /-- Say this next. More text may follow under the same id. -/
+  | say (id : Nat) (text : String)
+  /-- Nothing more follows under this id. Report `heard` once all of it has been played. -/
+  | close (id : Nat)
+  /-- Stop talking at once, and report `cut` for what was playing. -/
+  | hush
+  /-- Run application code for this fact, and report `ran`. -/
+  | run (id : Nat) (fact : String) (inputs : List Input)
+  /-- Send `tick` at this time. Replaces the previous alarm. -/
+  | wake (time : Time)
+  /-- Pass the conversation to a person. -/
+  | handoff (reason : String)
+  /-- End the conversation once everything has been played. -/
+  | leave
+deriving Repr, DecidableEq
+
+structure State where
+  known : List Known := []
+  /-- What the person wants, most recent first. A side question goes on top, and what was under it
+  comes back when it is done. -/
+  wants : List String := []
+  runs : List Run := []
+  failures : List Failure := []
+  deeds : List Deed := []
+  /-- Results of what-if lookups, as text for the model. -/
+  asides : List String := []
+  /-- Everything said, oldest first. -/
+  talk : List Turn := []
+  /-- News of finished work that the person has yet to be told. -/
+  receipts : List String := []
+  /-- Heard, and waiting for a yes. -/
+  question : Option Question := none
+  /-- Questions put to the person so far, so as not to ask the same thing for ever. -/
+  asked : List Question := []
+  /-- Questions the person said no to. -/
+  declined : List Question := []
+  thought : Option Thought := none
+  /-- Something happened that the model should respond to. -/
+  news : Bool := false
+  /-- The person said something that has not been understood yet. Nothing is done meanwhile. -/
+  unread : Bool := false
+  /-- What the model got wrong, for it to correct. -/
+  refused : List String := []
+  /-- Extra model calls since the person last spoke. -/
+  extra : Nat := 0
+  /-- Model calls that failed in a row. -/
+  lost : Nat := 0
+  /-- The person is talking right now. -/
+  person : Bool := false
+  /-- The person is waiting for us, and must hear something by this time. -/
+  owed : Option Time := none
+  fillers : Nat := 0
+  /-- Nobody is talking. Check in at this time. -/
+  quiet : Option Time := none
+  /-- They asked for a moment, so we leave them more time. -/
+  patient : Bool := false
+  nudged : Nat := 0
+  /-- They have been silent for so long that we should check in. -/
+  lull : Bool := false
+  /-- The conversation ends when the work in hand is done. -/
+  leaving : Bool := false
+  over : Bool := false
+  nextId : Nat := 1
+  /-- Effects of the current step, in order. -/
+  out : List Effect := []
+deriving Repr, DecidableEq
+
+/-! ## Reading the state -/
+
+def look (known : List Known) (fact : String) : Option Known :=
+  known.find? fun k => k.fact == fact
+
+def Need.holds (n : Need) (known : List Known) : Bool :=
+  match look known n.fact with
+  | some k => k.trust.covers n.trust && n.test.passes k.value
+  | none => false
+
+/-- Everything `f` needs is known, trusted enough, and passes its tests. -/
+def Fact.ready (f : Fact) (known : List Known) : Bool :=
+  f.allNeeds.all fun group => group.any fun n => n.holds known
+
+/-- The values that satisfy the needs of `f`: what it will be built from. -/
+def Fact.gather (f : Fact) (known : List Known) : List Input :=
+  f.allNeeds.flatMap fun group => group.filterMap fun n =>
+    if n.holds known then
+      (look known n.fact).map fun k => { fact := k.fact, value := k.value, trust := k.trust }
+    else none
+
+/-- The inputs still have the values they had. -/
+def current (inputs : List Input) (known : List Known) : Bool :=
+  inputs.all fun i =>
+    match look known i.fact with
+    | some k => k.value.data == i.value.data
+    | none => false
+
+/-- Drops whatever was built from a value that has changed or gone, and what was built from that. -/
+def prune : Nat → List Known → List Known
+  | 0, known => known
+  | n + 1, known => prune n (known.filter fun k => current k.inputs known)
+
+/-- Records a fact. Everything built from a different value of it is out of date and goes. -/
+def learn (known : List Known) (k : Known) : List Known :=
+  let rest := known.filter fun other => other.fact != k.fact
+  prune (rest.length + 1) (k :: rest)
+
+/-- Forgets facts, and everything built from them. -/
+def forgetAll (known : List Known) (facts : List String) : List Known :=
+  let rest := known.filter fun k => !facts.contains k.fact
+  prune rest.length rest
+
+def Piece.fill (p : Piece) (inputs : List Input) : String :=
+  match p with
+  | .words text => text
+  | .value fact => ((inputs.find? fun i => i.fact == fact).map fun i => i.value.text).getD "…"
+
+/-- The text of a line, with its values filled in. -/
+def fill (line : Line) (inputs : List Input) : String :=
+  line.foldl (fun text piece => text ++ piece.fill inputs) ""
+
+structure Split where
+  seen : Line := []
+  kept : Line := []
+
+/-- The line up to and including its last value. People often answer during the words after that. -/
+def gist (line : Line) : Line :=
+  (line.foldl (fun (s : Split) piece =>
+    let seen := s.seen ++ [piece]
+    match piece with
+    | .words _ => { s with seen := seen }
+    | .value _ => { seen := seen, kept := seen }) {}).kept
+
+namespace Text
+
+/-- `hay` contains `needle`, which must not be empty. -/
+def has (hay needle : String) : Bool :=
+  !needle.isEmpty && (hay.splitOn needle).length > 1
+
+end Text
+
+/-- `quote` occurs in `plain` as whole words. This is how the model proves what it notes down. -/
+def cites (plain quote : String) : Bool :=
+  !quote.isEmpty && Text.has (" " ++ plain ++ " ") (" " ++ quote ++ " ")
+
+/-- The person has used these words at some point. -/
+def quoted (talk : List Turn) (quote : String) : Bool :=
+  talk.any fun t => t.who == .person && cites t.plain quote
+
+/-- The person has used these words just now. -/
+def quotedNow (talk : List Turn) (quote : String) : Bool :=
+  ((talk.filter fun t => t.who == .person).getLast?.map fun t => cites t.plain quote).getD false
+
+end Penny

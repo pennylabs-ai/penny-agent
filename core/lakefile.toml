@@ -1,0 +1,22 @@
+name = "penny"
+version = "0.1.0"
+defaultTargets = ["Penny", "Render"]
+
+# The agent core: definitions and proofs.
+[[lean_lib]]
+name = "Penny"
+
+# Lean definitions in, source code in other languages out.
+[[lean_lib]]
+name = "Render"
+globs = ["Render.+"]
+
+# Random event sequences and their results, as JSON, for the test suite of every language.
+[[lean_lib]]
+name = "Conformance"
+globs = ["Conformance.+"]
+
+[[lean_exe]]
+name = "render"
+root = "Main"
+supportInterpreter = true
