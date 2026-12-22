@@ -182,7 +182,8 @@ class World {
     if (!core.factActs(f)) return;
     this.acts++;
     if (this.s.person) this.fail("it acts while the person is talking");
-    if (this.s.unread) this.fail("it acts on words that nobody has understood");
+    // A yes is read before the rest of what they said, and does not outlive their next words.
+    if (this.s.unread && !o.inputs.some((i) => core.agentIsConfirm(this.a, i.fact))) this.fail("it acts on words that nobody has understood");
     if (this.unclear.has(o.fact)) this.fail("it does something again that may have happened");
     if ([...this.runs.values()].some((r) => r !== o && r.fact === o.fact)) this.fail("it does something twice at once");
     for (const i of o.inputs.filter((i) => core.agentIsConfirm(this.a, i.fact))) {

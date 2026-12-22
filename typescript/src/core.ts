@@ -957,6 +957,11 @@ export function turnIsOf(t: Turn, call: number): boolean {
   return t.id === call && t.own;
 }
 
+/** It was put with a value for `fact`. */
+export function questionIsAbout(q: Question, fact: string): boolean {
+  return q.inputs.some((i) => i.fact === fact);
+}
+
 /** Nothing that comes of it may be heard or used yet. */
 export function thoughtHeld(t: Thought): boolean {
   return t.guess !== null || t.question !== null && t.reading === null;
@@ -967,14 +972,19 @@ export function questionReplied(q: Question, s: State): boolean {
   return s.talk.some((t) => turnAnswers(t, q.turn));
 }
 
-/** They have heard it, or the model saw no need to tell them. */
-export function asideTold(x: Aside, s: State): boolean {
+/** The turn that tells them this is still being played. */
+export function asideTelling(x: Aside, s: State): boolean {
   return mapSome(
     x.turn,
-    (id) => !s.talk.some(
+    (id) => s.talk.some(
       (t) => t.id === id && t.hearing === "saying"
     )
   ) ?? false;
+}
+
+/** They have heard it, or the model saw no need to tell them. */
+export function asideTold(x: Aside, s: State): boolean {
+  return x.turn !== null && !asideTelling(x, s);
 }
 
 /**
@@ -2094,12 +2104,7 @@ export function refuse(why: string, s: State): State {
  * is looked up again first, and the yes counts if it comes back the same.
  */
 export function grant(a: Agent, now: Time, trust: Trust, q: Question, s: State): State {
-  const s2: State = {
-    ...s,
-    question: null,
-    asked: s.asked.filter((x) => x.fact !== q.fact),
-    unread: false
-  };
+  const s2: State = { ...s, question: null, asked: s.asked.filter((x) => x.fact !== q.fact) };
   const f = agentFind(a, q.fact);
   if (f === null) {
     return s2;
@@ -2171,6 +2176,29 @@ export function insist(fact: string, s: State): State {
   };
 }
 
+/**
+ * They have given another value, so how they answered questions about the last one is history. They
+ * may come back to it, and then they mean it.
+ */
+export function reconsider(fact: string, s: State): State {
+  return {
+    ...s,
+    asked: s.asked.filter((q) => !questionIsAbout(q, fact)),
+    declined: s.declined.filter((q2) => !questionIsAbout(q2, fact))
+  };
+}
+
+/**
+ * They have named something else just now, and it is too early to take it down. What they said before
+ * must not count again, even if everything that it belonged to comes back the same.
+ */
+export function supplant(f: Fact, text: string, s: State): State {
+  if (s.known.some((k) => k.fact === f.name && k.value.text !== text)) {
+    return { ...s, known: retire(s.known, [f.name]) };
+  }
+  return s;
+}
+
 /** Records what the model noted. Only their latest words can change something we already know. */
 export function keep(
   now: Time,
@@ -2188,7 +2216,7 @@ export function keep(
     return s;
   }
   if (factReady(f, s.known)) {
-    return {
+    const s2: State = {
       ...s,
       known: learn(
         s.known,
@@ -2203,8 +2231,9 @@ export function keep(
         }
       )
     };
+    return fresh2 ? reconsider(f.name, s2) : s2;
   }
-  return refuse(`It is too early for ${f.name}.`, s);
+  return refuse(`It is too early for ${f.name}.`, fresh2 ? supplant(f, value.text, s) : s);
 }
 
 /**
@@ -2258,7 +2287,7 @@ export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
       const list = f.how.list;
       const k = look(s.known, list);
       if (k === null) {
-        return s;
+        return quoted(s.talk, s.latest, n.quote) ? supplant(f, n.value.text, s) : s;
       }
       const item = k.value.items.find((i) => i.text === n.value.text) ?? null;
       if (item === null) {
@@ -2364,8 +2393,9 @@ export function tried(f: Fact, inputs: readonly Input[], s: State): boolean {
 }
 
 /**
- * A lookup with other values. Nothing that we know changes. A secret one cannot be tried out: that
- * it works at all would give away too much.
+ * A lookup with other values. Nothing that we know changes, so whatever they have said will do, and
+ * not only their latest words. A secret one cannot be tried out: that it works at all would give away too
+ * much.
  */
 export function suppose(a: Agent, now: Time, s: State, x: Suppose): State {
   const f = agentFind(a, x.fact);
@@ -2382,7 +2412,7 @@ export function suppose(a: Agent, now: Time, s: State, x: Suppose): State {
   if (workLimitOfTries(w) <= attempts(f, w, true, s)) {
     return refuse(`${f.name} has been tried too often.`, s);
   }
-  const other = takeAll(a, now, x.given, s).known;
+  const other = takeAll(a, now, x.given, { ...s, latest: 0 }).known;
   if (tried(f, agreed(a, other, factGather(f, other)), s)) {
     return s;
   }
@@ -2419,15 +2449,30 @@ export function untimely(s: State): boolean {
   s.runs.some((r) => r.aside && !r.late);
 }
 
+/** They have agreed to it with their latest words: a yes does not outlive what they say next. */
+export function agreedTo(a: Agent, fact: string, s: State): boolean {
+  return mapSome(
+    agentFind(a, fact),
+    (f) => factGather(
+      f,
+      s.known
+    ).some((i) => agentIsConfirm(a, i.fact))
+  ) ?? false;
+}
+
 /**
- * Turns the next thing to do into a move, if now is the time for it. Nothing is changed, and no
- * yes is asked for, while there are words of the person that we have not understood.
+ * Turns the next thing to do into a move, if now is the time for it. While there are words of the
+ * person that we have not understood, no yes is asked for, and nothing is changed but what they have
+ * just agreed to.
  */
 export function todoMove(a: Agent, s: State, t: Todo): Move | null {
   switch (t.kind) {
     case "start": {
       const fact = t.fact;
-      return !agentIsAct(a, fact) || free(a, s) && !s.unread ? { kind: "start", fact } : null;
+      if (!agentIsAct(a, fact) || free(a, s) && (!s.unread || agreedTo(a, fact, s))) {
+        return { kind: "start", fact };
+      }
+      return null;
     }
     case "tell": {
       const fact2 = t.fact;
@@ -2635,13 +2680,13 @@ export function takeNotes(
 
 /**
  * Its words are complete, and what the person said has been dealt with. It may only settle what it
- * was shown, and nothing at all if it was not spoken to the end.
+ * was shown and what no other turn is telling them just now, and nothing if it was not spoken to the end.
  */
 export function endThought(t: Thought, s: State): State {
   return {
     ...s,
     asides: s.asides.map(
-      (x): Aside => !t.muted && t.asides.includes(x.text)
+      (x): Aside => !t.muted && t.asides.includes(x.text) && !asideTelling(x, s)
         ? { ...x, turn: t.id }
         : x
     ),
@@ -2744,9 +2789,13 @@ export function onThought(a: Agent, now: Time, call: number, s: State): State {
   return t.id !== call ? s : proceed(a, now, { ...s, thought: { ...t, finished: true } });
 }
 
-/** Asks the model. If their words may answer a question of ours, that is read by itself. */
+/**
+ * Asks the model. If their words may answer a question of ours, that is read by itself. What they
+ * have said no to is not shown as something they want, so that it can be noted if they do after all.
+ */
 export function think(a: Agent, now: Time, guess: string | null, draft: string, s: State): State {
   const question = answered(a, s);
+  const shown = shelve(a, s);
   return {
     ...s,
     thought: {
@@ -2758,9 +2807,9 @@ export function think(a: Agent, now: Time, guess: string | null, draft: string, 
       reading: null,
       words: "",
       muted: false,
-      shown: missing(a, s),
+      shown: missing(a, shown),
       asked: [],
-      wants: s.wants,
+      wants: shown.wants,
       asides: s.asides.filter((x) => !asideTold(x, s)).map((x2) => x2.text),
       due: s.due,
       noted: false,
@@ -2778,7 +2827,7 @@ export function think(a: Agent, now: Time, guess: string | null, draft: string, 
       {
         kind: "think",
         id: s.nextId,
-        prompt: brief(a, s),
+        prompt: brief(a, shown),
         exchange: mapSome(question, (q): Exchange => questionExchange(q, s))
       }
     ]
@@ -2854,20 +2903,45 @@ export function fresh(a: Agent, now: Time, s: State): State {
 }
 
 /**
+ * Takes back whatever is still waiting to be said, and what a model call would add to that. It comes
+ * again by itself. That it was not heard is noted at once and not when the voice says so, or else the
+ * model would think that it was.
+ */
+export function withdraw(s: State): State {
+  const left = s.talk.filter((t) => t.hearing === "saying");
+  return {
+    ...s,
+    asides: s.asides.map(
+      (x): Aside => left.some((t2) => x.turn === t2.id) ? { ...x, turn: null } : x
+    ),
+    talk: s.talk.filter((t3) => t3.hearing !== "saying"),
+    receipts: [...s.receipts, ...left.filter((t4) => t4.receipt)],
+    thought: mapSome(
+      s.thought,
+      (r): Thought => ({
+        ...r,
+        muted: r.muted || left.some((t5) => turnIsOf(t5, r.id))
+      })
+    ),
+    out: [...s.out, { kind: "hush" }]
+  };
+}
+
+/**
  * We were cut off in turn `t`, and it turns out that they did not want to say anything. The model
  * goes on from there. If these were its own words, no yes is asked for before that, and whatever is
- * waiting to be said after them is taken back. It comes again by itself.
+ * waiting to be said after them is taken back.
  */
 export function resume(a: Agent, now: Time, t: Turn | null, s: State): State {
   const own = mapSome(t, (t2) => t2.own) ?? false;
   if (t !== null && (s.news || s.extra < 2)) {
+    const s2: State = own && audible(s) ? withdraw(s) : s;
     return {
-      ...s,
+      ...s2,
       news: true,
-      due: s.due || own,
-      extra: s.news ? s.extra : s.extra + 1,
-      owed: now + a.pace.first,
-      out: own && audible(s) ? [...s.out, { kind: "hush" }] : s.out
+      due: s2.due || own,
+      extra: s2.news ? s2.extra : s2.extra + 1,
+      owed: now + a.pace.first
     };
   }
   return s.news ? { ...s, owed: now + a.pace.first } : s;
@@ -2950,7 +3024,7 @@ export function onPressed(a: Agent, now: Time, yes: boolean, turn: number, s: St
   const s2 = abandon(hear(yes ? "[yes]" : "[no]", "", null, fresh(a, now, s)));
   if (yes) {
     const src = grant(a, now, "verified", q2, s2);
-    return { ...src, news: s2.due };
+    return { ...src, news: s2.due, unread: false };
   }
   const src2 = shelve(a, decline(q2, s2));
   return { ...src2, news: true };
@@ -3046,22 +3120,26 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
     return s;
   }
   const through = has(text, t2.core);
+  const theirs = takeWhile(
+    [...s.talk].reverse(),
+    (x) => x.id !== id
+  ).some((x2) => x2.who === "person");
   const s2: State = {
     ...s,
-    asides: s.asides.map((x): Aside => x.turn === id ? { ...x, turn: null } : x),
+    asides: s.asides.map((x3): Aside => x3.turn === id ? { ...x3, turn: null } : x3),
     talk: text === ""
-      ? s.talk.filter((x2) => !(x2.id === id && x2.hearing === "saying"))
+      ? s.talk.filter((x4) => !(x4.id === id && x4.hearing === "saying"))
       : s.talk.map(
-        (x3): Turn => x3.id === id && x3.hearing === "saying"
-          ? { ...x3, text, hearing: "cut" }
-          : x3
+        (x5): Turn => x5.id === id && x5.hearing === "saying"
+          ? { ...x5, text, hearing: "cut" }
+          : x5
       ),
     receipts: t2.receipt && !through ? [...s.receipts, t2] : s.receipts,
     unanswered: s.unanswered || text === ""
   };
   const s3: State = through ? reached(a, now, { ...t2, text }, false, s2) : s2;
   if (s3.person) {
-    return s3;
+    return t2.own && text === "" ? { ...s3, news: true, due: true } : s3;
   }
   const broke = mapSome(s3.thought, (r) => turnIsOf(t2, r.id)) ?? false;
   const s4: State = {
@@ -3069,10 +3147,6 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
     thought: mapSome(s3.thought, (r2): Thought => broke ? { ...r2, muted: true } : r2),
     missed: s3.missed + 1
   };
-  const theirs = takeWhile(
-    [...s4.talk].reverse(),
-    (x4) => x4.id !== id
-  ).some((x5) => x5.who === "person");
   return s4.unread && !broke || theirs ? s4 : resume(a, now, t2, s4);
 }
 

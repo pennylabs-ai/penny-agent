@@ -270,8 +270,8 @@ theorem think_from {v w t : State} (guess : Option String) (draft : String)
   dsimp only
   refine .then_ (.one (.think v
     { id := w.nextId, since := now, guess := guess, draft := draft, question := answered a w
-      shown := missing a w, wants := w.wants, due := w.due
-      asides := (w.asides.filter fun x => !x.told w).map fun x => x.text } (brief a w)
+      shown := missing a (shelve a w), wants := (shelve a w).wants, due := w.due
+      asides := (w.asides.filter fun x => !x.told w).map fun x => x.text } (brief a (shelve a w))
     ((answered a w).map fun q => q.exchange w) rfl rfl ?_)) ?_
   · intro q h
     dsimp only at h
@@ -327,12 +327,29 @@ theorem fresh_changes (s : State) (ends : e.ends = true) :
   exact .then_ (.one (.forget s fun k => !a.isConfirm k.fact))
     (.then_ (.one (.person _ false (by simp) fun _ => ends)) (.same {}))
 
+/-- A call that is not to be heard any more is still the same call. -/
+theorem mute_changes (mute : Thought → Bool) (s : State) :
+    Changes a e 0 s
+      { s with thought := s.thought.map fun r => { r with muted := r.muted || mute r } } := by
+  cases thought : s.thought with
+  | none => exact .same { thought := by simp [thought] }
+  | some r =>
+    exact .one (.mind s r { r with muted := r.muted || mute r } thought rfl (.inl rfl) rfl (.inl rfl)
+      (.inl ⟨rfl, rfl⟩))
+
+theorem withdraw_changes (s : State) : Changes a e 0 s (withdraw s) := by
+  refine .then_ (.one (.talk s (s.talk.filter fun t => t.hearing != .saying)
+    (fun t h _ => .inr (List.mem_filter.mp h).1) fun t h _ => .inl (List.mem_filter.mp h).1)) ?_
+  refine .then_ (mute_changes (fun r =>
+    (s.talk.filter fun t => t.hearing == .saying).any fun t => t.isOf r.id) _) ?_
+  exact .then_ (.one (.signal _ .hush rfl)) (.same {})
+
 theorem resume_changes (t : Option Turn) (s : State) : Changes a e 0 s (resume a now t s) := by
   unfold resume
   dsimp only
   split
   · cases (t.map fun t => t.own).getD false && audible s with
-    | true => exact .then_ (.one (.signal s .hush rfl)) (.same {})
+    | true => exact .then_ (withdraw_changes s) (.same {})
     | false => exact .same {}
   · split
     · exact .same {}
@@ -603,7 +620,9 @@ theorem onCut_changes (id : Nat) (text : String) (s : State) (first : s.out = []
     generalize (if Text.has text t.core = true then _ else _ : State) = v at got ⊢
     refine .then_ got ?_
     split
-    · exact .refl v
+    · split
+      · exact .same {}
+      · exact .refl v
     · generalize (v.thought.map fun r => t.isOf r.id).getD false = broke
       -- What is still to come of it will not be spoken.
       have mute : Changes a (.cut t.id text) 0 v

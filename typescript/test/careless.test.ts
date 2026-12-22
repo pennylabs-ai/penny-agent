@@ -170,6 +170,165 @@ test("a reply that breaks off is finished, whether or not the note was there alr
   assert.equal(spoken.at(-1), "From nine to five.");
 });
 
+test("bad news that was queued behind a reply that breaks off is not taken for told", async () => {
+  const clock = new FakeClock();
+  const spoken: string[] = [];
+  const voice = new Voice({
+    speak: async (text) => {
+      const heard = text.startsWith("It has") && spoken.length === 1 ? text.slice(0, 5) : text;
+      await clock.sleep(heard.length * 50);
+      spoken.push(heard);
+      return heard;
+    },
+  });
+  const seats = ask("how many seats", { as: number });
+  const price = lookup("the price", { needs: { seats }, do: () => { throw new Error("planned"); } });
+  const bad = "I could not find that out.";
+  const model = new ScriptedModel([
+    { say: "It is a soup. It has beans and some thyme.", note: { suppose: [{ fact: "price", given: [{ fact: "seats", value: "22", quote: "22" }] }] } },
+    { say: bad },
+    ({ prompt }) => {
+      assert.ok(!prompt.messages.some((m) => m.text.includes(bad)));
+      assert.match(prompt.situation, /price with 22: it could not be looked up/);
+      return { say: `It has beans. ${bad}` };
+    },
+    { say: "" },
+  ]);
+  const talk = voice.attach(new Conversation(agent({ role: "x", can: { price }, pace: { quiet: 0 } }), { model, output: voice, clock, onError: () => {} }));
+  talk.begin();
+  talk.said("What is the dish? And what would it be for 22?");
+  await clock.pass(8000);
+  assert.deepEqual(spoken, ["It is a soup. ", "It ha", "It has beans. ", bad]);
+});
+
+/** A phone line. `drops` tells how many characters get through, for a line that breaks off by itself. */
+const line = (drops: (text: string) => number | undefined = () => undefined) => {
+  const clock = new FakeClock();
+  const spoken: string[] = [];
+  const voice = new Voice({
+    speak: (text, signal) => new Promise((done) => {
+      const since = clock.now();
+      const until = drops(text) ?? text.length;
+      const stop = (length: number) => {
+        cancel();
+        if (length > 0) spoken.push(text.slice(0, length));
+        done(text.slice(0, length));
+      };
+      const cancel = clock.at(since + until * 50, () => stop(until));
+      signal.addEventListener("abort", () => stop(Math.floor((clock.now() - since) / 50)));
+    }),
+  });
+  return { clock, spoken, voice };
+};
+
+/** Wants an order for two seats, with a question that is put as soon as nothing else is to be said. */
+const seated = (extra: Parameters<typeof agent>[0]["can"] = {}) => {
+  const seats = ask("how many seats", { as: number });
+  const price = lookup("the price", { needs: { seats }, do: ({ seats }) => `${seats * 10} dollars` });
+  const order = act("order", { needs: { seats, price }, confirm: "{seats} seats for {price}?", do: () => {} });
+  return agent({ role: "x", can: { order, ...extra }, pace: { quiet: 0 }, fillers: ["One moment."] });
+};
+const two = { want: "order", facts: [{ fact: "seats", value: "2", quote: "2" }] };
+
+test("an answer that is lost before its first word is given again, before the question", async () => {
+  let dropped = false;
+  const { clock, spoken, voice } = line((text) => (text === "We have a garden." && !dropped ? ((dropped = true), 0) : undefined));
+  const model = new ScriptedModel([{ say: "We have a garden.", note: two }, { say: "We have a garden." }, { say: "" }]);
+  const talk = voice.attach(new Conversation(seated(), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("2 seats please. Do you have a garden?");
+  await clock.pass(6000);
+  assert.deepEqual(spoken, ["We have a garden.", "2 seats for 20 dollars?"]);
+});
+
+test("words that were taken back while the model was still at it are not taken for said", async () => {
+  const { clock, spoken, voice } = line((text) => (text === "Let me see." ? 5 : undefined));
+  let calls = 0;
+  const told = "It would be 30 dollars.";
+  const model = {
+    async *reply({ prompt }: Request) {
+      const call = ++calls;
+      if (call === 1) yield { kind: "text" as const, text: "Let me see." };
+      else if (prompt.situation.includes("price with 3: 30 dollars")) yield { kind: "text" as const, text: told };
+      yield { kind: "spoken" as const };
+      // The line breaks off while the second one is still taking its notes.
+      if (call === 2) await clock.sleep(1000);
+      const what = { fact: "price", given: [{ fact: "seats", value: "3", quote: "3" }] };
+      yield { kind: "note" as const, input: call === 1 ? { suppose: [what] } : {} };
+    },
+    read: async () => "other" as const,
+  };
+  const talk = voice.attach(new Conversation(seated(), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("What would it be for 3?");
+  await clock.pass(6000);
+  assert.equal(spoken[0], "Let m");
+  assert.equal(spoken.at(-1), told);
+});
+
+test("what was done is told, even if the reply before it breaks off", async () => {
+  let dropped = false;
+  const { clock, spoken, voice } = line((text) => (text.startsWith("We have") && !dropped ? ((dropped = true), 20) : undefined));
+  const seats = ask("how many seats", { as: number });
+  const order = act("order", {
+    needs: { seats }, confirm: "{seats} seats?", done: "That is done.", do: () => clock.sleep(800),
+  });
+  const garden = { say: "We have a garden with chairs." };
+  const model = new ScriptedModel([
+    { note: { want: "order", facts: [{ fact: "seats", value: "2", quote: "2" }] } }, { say: "" }, garden, garden, garden, { say: "" },
+  ], { sleep: clock.sleep, read: () => "yes" });
+  const talk = voice.attach(new Conversation(agent({ role: "x", can: { order }, pace: { quiet: 0 } }), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("2 seats please");
+  await clock.pass(2000);
+  talk.said("Yes");
+  await clock.pass(200);
+  talk.said("Is there a garden?"); // The order is done while they hear about it.
+  await clock.pass(9000);
+  assert.equal(spoken[1], "We have a garden wit");
+  assert.deepEqual(spoken.slice(2).toSorted(), ["That is done.", garden.say]);
+});
+
+test("a cough at the first word of an answer does not cost them the answer", async () => {
+  const { clock, spoken, voice } = line();
+  const model = new ScriptedModel([{ say: "We have a garden.", note: two, after: 900 }, { say: "We have a garden." }, { say: "" }], { sleep: clock.sleep });
+  const talk = voice.attach(new Conversation(seated(), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("2 seats please. Do you have a garden?");
+  await clock.pass(1000); // The filler is playing, and the answer waits behind it.
+  assert.deepEqual(talk.state.talk.slice(1, 3).map((t) => t.text), ["One moment.", "We have a garden."]);
+  talk.speaking();
+  await clock.pass(300);
+  talk.said("");
+  await clock.pass(6000);
+  assert.deepEqual(spoken.slice(1), ["We have a garden.", "2 seats for 20 dollars?"]);
+});
+
+test("a result stays with the turn that tells it, even if the model is asked something else meanwhile", async () => {
+  const { clock, spoken, voice } = line((text) => (text === "Let me see." ? 5 : undefined));
+  const what = { suppose: [{ fact: "price", given: [{ fact: "seats", value: "3", quote: "3" }] }] };
+  const shown: boolean[] = [];
+  const next = (say: string, after = 0) => ({ prompt }: Request) => {
+    shown.push(prompt.situation.includes("price with 3: 30 dollars"));
+    return { say, after };
+  };
+  // The line breaks off while the model is about to tell it, so it is asked again, and has nothing to add.
+  const model = new ScriptedModel(
+    [{ say: "Let me see.", note: what }, next("It would be 30 dollars.", 500), next(""), next("It would be 30 dollars.")],
+    { sleep: clock.sleep },
+  );
+  const talk = voice.attach(new Conversation(seated(), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("What would it be for 3?");
+  await clock.pass(900);
+  talk.speaking();
+  await clock.pass(300);
+  talk.said("Sorry, go on");
+  await clock.pass(4000);
+  assert.deepEqual(shown, [true, true, true]);
+  assert.deepEqual(spoken, ["Let m", "It would", "It would be 30 dollars."]);
+});
+
 test("when an output fails, what it is still saying can be stopped, and only that is on record", async () => {
   const clock = new FakeClock();
   const played: string[] = [];

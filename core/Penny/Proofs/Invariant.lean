@@ -476,7 +476,9 @@ theorem change_holds (ok : Checked a) {n : Nat} {s t : State}
         ∧ k.fact = i.fact ∧ k.value = i.value ∧ k.trust = i.trust := by
       intro i hi
       obtain ⟨k, here, value, trust⟩ := real i hi
-      exact ⟨k, own k (look_mem here).1, (look_mem here).2, value, trust⟩
+      rcases own k (look_mem here).1 with ⟨x, hx, fact', value', trust', _⟩ | supposed
+      · exact ⟨x, .inl hx, fact'.trans (look_mem here).2, value'.trans value, trust'.trans trust⟩
+      · exact ⟨k, .inr supposed, (look_mem here).2, value, trust⟩
     have g := launch_handed ok h find met real fun act => ⟨(acts act).2.1, (acts act).2.2.2⟩
     exact launch_holds h g find id name new (fun act => (acts act).1) fun k hk => by
       cases act : f.acts with

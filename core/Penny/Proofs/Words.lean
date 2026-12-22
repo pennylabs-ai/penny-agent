@@ -436,14 +436,14 @@ variable {lines more : List String} {s t u : State}
 
 theorem none (h : t.refused = s.refused) : Adds lines s t := fun _ hl => .inl (h ▸ hl)
 
+theorem then_ (h : Adds lines s t) (k : Adds lines t u) : Adds lines s u :=
+  fun line hl => (k line hl).elim (h line) .inr
+
 theorem one {why : String} (h : why ∈ lines) : Adds lines s (refuse why s) := by
   intro line hl
   rcases List.mem_append.mp hl with hl | hl
   · exact .inl hl
   · exact .inr (by rw [List.mem_singleton.mp hl]; exact h)
-
-theorem then_ (h : Adds lines s t) (k : Adds lines t u) : Adds lines s u :=
-  fun line hl => (k line hl).elim (h line) .inr
 
 theorem wider (h : Adds lines s t) (sub : ∀ line ∈ lines, line ∈ more) : Adds more s t :=
   fun line hl => (h line hl).imp id (sub line)
@@ -461,14 +461,21 @@ end Adds
 section
 variable {now : Time}
 
+theorem supplant_adds {lines : List String} (f : Fact) (text : String) (s : State) :
+    Adds lines s (supplant f text s) := by
+  unfold supplant; split <;> exact .none rfl
+
 theorem takeNote_adds (f : Fact) (n : Note) (s : State) :
     Adds (n.remarks f.name) s (takeNote now f n s) := by
   have kept : ∀ value trust fresh, Adds (n.remarks f.name) s (keep now f value trust fresh s) := by
     intro value trust fresh
-    unfold keep insist
+    unfold keep insist reconsider
     dsimp only
     repeat' split
-    all_goals first | exact .none rfl | exact .one (by simp [Note.remarks])
+    all_goals first
+      | exact .none rfl
+      | exact .one (by simp [Note.remarks])
+      | exact .then_ (supplant_adds f _ s) (.one (by simp [Note.remarks]))
   have said : ∀ value old, Adds (n.remarks f.name) s (keepSaid now f value n.quote old s) := by
     intro value old
     unfold keepSaid
@@ -478,7 +485,8 @@ theorem takeNote_adds (f : Fact) (n : Note) (s : State) :
   unfold takeNote
   repeat' split
   all_goals first
-    | exact kept _ _ _ | exact said _ _ | exact .none rfl | exact .one (by simp [Note.remarks])
+    | exact kept _ _ _ | exact said _ _ | exact supplant_adds f _ s | exact .none rfl
+    | exact .one (by simp [Note.remarks])
 
 theorem want_adds (name : Option String) (shown : List String) (new : Bool) (s : State) :
     Adds (name.toList.flatMap wantRemarks) s (want a name shown new s) := by

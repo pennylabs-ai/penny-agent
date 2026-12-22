@@ -206,7 +206,7 @@ theorem talk_wear (s : State) (p : Turn → Bool) (blind : ∀ t : Turn, p (t.we
   unfold State.wear; dsimp only; rw [List.any_map]; exact any_same fun t _ => blind t
 
 theorem told_wear (s : State) (x : Aside) : (x.wear d).told (s.wear d) = x.told s := by
-  unfold Aside.told Aside.wear
+  unfold Aside.told Aside.telling Aside.wear
   dsimp only
   cases x.turn with
   | none => rfl

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, agent, ask, choices, know, lookup, no, pick, say } from "../src/index.ts";
+import { act, agent, ask, choices, know, lookup, no, number, pick, say } from "../src/index.ts";
 import type { Request } from "../src/model.ts";
 import type { Line } from "../src/scripted.ts";
 import { Stage } from "./stage.ts";
@@ -519,3 +519,177 @@ for (const how of ["they cough", "they ask back"]) {
     assert.doesNotMatch(stage.model.requests.at(-1)!.prompt.situation, /What-if results/);
   });
 }
+
+test("a what-if can be about words that are not their last ones", async () => {
+  const seats = ask("how many seats", { as: number });
+  const price = lookup("the price", { needs: { seats }, do: ({ seats }) => `${seats * 10} dollars` });
+  const stage = new Stage(agent({ role: "x", can: { price }, pace }), {
+    script: [
+      { say: "Fine.", note: { facts: [fact("seats", "5")] } },
+      { say: "Hm." },
+      { note: { suppose: [{ fact: "price", given: [fact("seats", "23")] }] } },
+      ({ prompt }) => ({ say: /price with 23: 230 dollars/.test(prompt.situation) ? "For 23 it would be 230 dollars." : "Hm." }),
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says("We need 5 seats");
+  await stage.says("What would it be for 23?");
+  await stage.says("Well?", 1000);
+  assert.equal(stage.reply, "For 23 it would be 230 dollars.");
+});
+
+test("a correction that comes with a yes counts, even if they go on talking", async () => {
+  const phone = ask("their phone number");
+  const time = ask("the time");
+  const book = act("book", { needs: { time }, confirm: "At {time}?", do: () => {} });
+  const call = lookup("whom to call back", { needs: { phone }, do: ({ phone }) => phone });
+  const stage = new Stage(agent({ role: "x", can: { book, call }, pace }), {
+    read: () => "yes",
+    script: [
+      { say: "Sure.", note: { want: "book", facts: [fact("time", "6 PM", "6"), fact("phone", "555 0100")] } },
+      { say: "", after: 3000 },
+      { say: "I have changed it.", note: { facts: [fact("phone", "555 0199")] } },
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says("Book it at 6, my number is 555 0100");
+  await stage.says("Yes. Oh, and my number is now 555 0199", 500);
+  await stage.says("Thanks", 5000);
+  assert.equal(stage.state.known.find((k) => k.fact === "phone")?.value.text, "555 0199");
+  assert.equal(stage.state.deeds.length, 1);
+});
+
+test("they can come back to what they had turned down", async () => {
+  const booked: string[] = [];
+  const time = ask("the time");
+  const book = act("book", { needs: { time }, confirm: "At {time}?", do: ({ time }) => void booked.push(time) });
+  const stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    read: ({ reply }) => (reply === "Yes" ? "yes" : "no"),
+    script: [
+      { note: { want: "book", facts: [fact("time", "7 PM", "7")] } },
+      { note: { facts: [fact("time", "8 PM", "8")] } },
+      { note: { facts: [fact("time", "7 PM", "7")] } },
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says("Book it at 7");
+  await stage.says("No, make it 8");
+  await stage.says("No, let's say 7 after all");
+  assert.equal(stage.reply, "At 7 PM?");
+  await stage.says("Yes");
+  assert.deepEqual(booked, ["7 PM"]);
+});
+
+test("another choice counts, even if what is on offer is just being looked up again", async () => {
+  const guests = ask("how many");
+  const times = lookup("free times", { needs: { guests }, do: async () => { await stage.clock.sleep(400); return choices(["6 PM", "7 PM"], (t) => t); } });
+  const time = pick("the time", { times });
+  const book = act("book", { needs: { guests, time }, confirm: "{guests} at {time}?", do: () => {} });
+  const stage: Stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    script: [
+      { note: { want: "book", facts: [fact("guests", "3")] } },
+      { say: "At 6 or at 7?", note: { asked: ["time"] } },
+      { note: { facts: [fact("time", "6 PM", "6")] } },
+      { note: { facts: [fact("guests", "5"), fact("time", "7 PM", "7")] } },
+      ({ prompt }) => {
+        assert.match(prompt.situation, /You still need time/);
+        return { note: { facts: [fact("time", "7 PM", "7")] } };
+      },
+    ],
+    read: () => "other",
+  });
+  await stage.begin();
+  await stage.says("A table for 3", 1000);
+  await stage.says("At 6", 1000);
+  assert.equal(stage.reply, "3 at 6 PM?");
+  await stage.says("Or rather for 5, at 7", 5000);
+  assert.equal(stage.reply, "5 at 7 PM?");
+});
+
+test("they ask for it after all, before we have understood their no", async () => {
+  const booked: string[] = [];
+  const time = ask("the time");
+  const book = act("book", { needs: { time }, confirm: "At {time}?", do: ({ time }) => void booked.push(time) });
+  const stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    read: ({ reply }) => (reply === "Yes" ? "yes" : "no"),
+    script: [
+      { note: { want: "book", facts: [fact("time", "7 PM", "7")] } },
+      { say: "Alright.", after: 3000 },
+      ({ prompt }) => {
+        assert.doesNotMatch(prompt.situation, /They want book/);
+        return { note: { want: "book" } };
+      },
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says("Book it at 7");
+  await stage.says("No", 500);
+  await stage.says("Oh well, do book it", 3000);
+  assert.equal(stage.reply, "At 7 PM?");
+  await stage.says("Yes");
+  assert.deepEqual(booked, ["7 PM"]);
+});
+
+test("what they chose stays chosen when something else is done", async () => {
+  const seen: string[] = [];
+  let looked = 0;
+  const seats = lookup("free seats", { do: () => choices(["aisle", "window"], (t) => t) });
+  const meals = lookup("meals", { do: () => (looked++, choices(["pasta", "salad"], (t) => t)) });
+  const seat = pick("the seat", { seats });
+  const meal = pick("the meal", { meals });
+  const reserve = act("reserve the seat", { needs: { seat }, confirm: false, do: ({ seat }) => void seen.push(seat) });
+  const order = act("order the meal", { needs: { meal }, confirm: "{meal}?", do: () => {} });
+  const stage = new Stage(agent({ role: "x", can: { reserve, order }, pace }), {
+    // It goes by their last words and by what is on offer.
+    script: many(quiet).map(() => ({ prompt }: Request): Line => {
+      const last = prompt.messages.findLast((m) => m.who === "person")!.text;
+      const open = (name: string) => prompt.situation.includes(`You still need ${name}`);
+      if (last.includes("meal")) return open("meal") ? { say: "", note: { asked: ["meal"] } } : { say: "Which meal?", note: { want: "order", asked: ["meal"] } };
+      if (last.includes("pasta") && open("meal")) return { note: { facts: [fact("meal", "pasta")] } };
+      if (last.includes("seat")) return open("seat") ? { say: "", note: { asked: ["seat"] } } : { say: "Which seat?", note: { want: "reserve", asked: ["seat"] } };
+      if (last.includes("aisle") && open("seat")) return { note: { facts: [fact("seat", "aisle")] } };
+      return quiet;
+    }),
+    read: () => "other",
+  });
+  await stage.begin();
+  await stage.says("I'd like a meal", 1000);
+  await stage.says("The pasta", 1000);
+  assert.equal(stage.reply, "pasta?");
+  await stage.says("And I need a seat", 1000);
+  const before = looked;
+  await stage.says("On the aisle", 1000);
+  assert.deepEqual(seen, ["aisle"]);
+  // All lists were looked up again. The seat has been used, but the meal is still what they want.
+  assert.ok(looked > before);
+  assert.match(stage.reply, /pasta\?$/);
+});
+
+test("another value counts, even if it is too early for it because something is being checked", async () => {
+  const shirt = ask("which shirt");
+  const stock = lookup("whether it is there", { needs: { shirt }, do: async () => { await stage.clock.sleep(400); return "in stock"; } });
+  const size = ask("the size", { needs: { stock } });
+  const buy = act("buy", { needs: { shirt, size }, confirm: "{shirt} in {size}?", do: () => {} });
+  const stage: Stage = new Stage(agent({ role: "x", can: { buy }, pace }), {
+    // It notes whatever is open, by their last words that fit.
+    script: many(quiet).map(() => ({ prompt }: Request): Line => {
+      const said = prompt.messages.flatMap((m) => (m.who === "person" ? m.text : [])).join(" ");
+      const facts = [["shirt", /red|blue/g], ["size", /small|large/g]].flatMap(([name, words]) => {
+        const last = said.match(words as RegExp)?.at(-1);
+        return last && !prompt.situation.includes(`- ${name}: ${last}`) ? [fact(name as string, last)] : [];
+      });
+      return { say: "", note: { want: "buy", facts, asked: ["shirt", "size"] } };
+    }),
+    read: () => "other",
+  });
+  await stage.begin();
+  await stage.says("The red shirt, small", 3000);
+  assert.match(stage.reply, /red in small\?$/);
+  await stage.says("Or rather the blue one, in large", 3000);
+  assert.match(stage.reply, /blue in large\?$/);
+  assert.doesNotMatch(stage.reply, /small/);
+});

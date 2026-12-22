@@ -100,6 +100,11 @@ structure Supposed (a : Agent) (s : State) (k : Known) : Prop where
     ∧ ∀ list, f.how = .pick list →
       ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, k.value = item.value
 
+/-- We know `k`, though it may have been used or replaced since. -/
+def Stands (s : State) (k : Known) : Prop :=
+  ∃ x ∈ s.known, x.fact = k.fact ∧ x.value = k.value ∧ x.trust = k.trust ∧ x.inputs = k.inputs
+    ∧ x.firm = k.firm
+
 /-- Words of the person are never on their way: they stay what they were, and are only added when
 the person has said them. -/
 def Heard (e : Event) (s : State) (t : Turn) : Prop :=
@@ -138,7 +143,7 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   are all values that we know, a yes among them is used up, and no earlier start of it is still open. -/
   | launch (s : State) (f : Fact) (r : Run) (known read : List Known) (found : a.find f.name = some f)
       (id : r.id = s.nextId) (name : r.fact = f.name) (new : r.late = false) (met : f.metBy r.inputs = true)
-      (own : ∀ k ∈ read, k ∈ s.known ∨ Supposed a s k)
+      (own : ∀ k ∈ read, Stands s k ∨ Supposed a s k)
       (real : ∀ i ∈ r.inputs, ∃ k, look read i.fact = some k ∧ k.value = i.value ∧ k.trust = i.trust)
       (acts : f.acts = true →
         r.aside = false ∧ r.inputs = agreed a s.known (f.gather s.known)

@@ -129,8 +129,7 @@ agreement to anything we would do now, and the engine will ask again. One that i
 is looked up again first, and the yes counts if it comes back the same. -/
 def grant (a : Agent) (now : Time) (trust : Trust) (q : Question) (s : State) : State :=
   -- They have answered, so if we need to ask again for the next one, the count starts afresh.
-  let s := { s with
-    question := none, unread := false, asked := s.asked.filter fun x => x.fact != q.fact }
+  let s := { s with question := none, asked := s.asked.filter fun x => x.fact != q.fact }
   match a.find q.fact with
   | none => s
   | some f =>
@@ -171,6 +170,20 @@ def insist (fact : String) (s : State) : State :=
       if x.id < s.latest && x.inputs.any fun i => i.fact == fact then { x with again := true }
       else x }
 
+/-- They have given another value, so how they answered questions about the last one is history. They
+may come back to it, and then they mean it. -/
+def reconsider (fact : String) (s : State) : State :=
+  { s with
+    asked := s.asked.filter fun q => !q.isAbout fact
+    declined := s.declined.filter fun q => !q.isAbout fact }
+
+/-- They have named something else just now, and it is too early to take it down. What they said before
+must not count again, even if everything that it belonged to comes back the same. -/
+def supplant (f : Fact) (text : String) (s : State) : State :=
+  if s.known.any fun k => k.fact == f.name && k.value.text != text then
+    { s with known := retire s.known [f.name] }
+  else s
+
 /-- Records what the model noted. Only their latest words can change something we already know. -/
 def keep (now : Time) (f : Fact) (value : Value) (trust : Trust) (fresh : Bool) (s : State) :
     State :=
@@ -179,11 +192,12 @@ def keep (now : Time) (f : Fact) (value : Value) (trust : Trust) (fresh : Bool) 
     if fresh then insist f.name s else s
   else if old.isSome && !fresh then s
   else if f.ready s.known then
-    { s with
+    let s := { s with
       known := learn s.known
         { fact := f.name, value := value, trust := trust, inputs := f.gather s.known,
           since := now } }
-  else refuse ("It is too early for " ++ f.name ++ ".") s
+    if fresh then reconsider f.name s else s
+  else refuse ("It is too early for " ++ f.name ++ ".") (if fresh then supplant f value.text s else s)
 
 /-- What the person said has to be quoted. Unless `old` words will do, it has to be quoted from what
 they said last. A wrong quote for what we know already does no harm. -/
@@ -207,8 +221,8 @@ def takeNote (now : Time) (f : Fact) (n : Note) (s : State) : State :=
   | .ask => keepSaid now f { n.value with items := [] } n.quote (oldWillDo f n.value s) s
   | .pick list =>
     match look s.known list with
-    -- Nothing has been offered yet, so this is only a first hint of what they want.
-    | none => s
+    -- Nothing is on offer yet, so this is only a first hint of what they want.
+    | none => if quoted s.talk s.latest n.quote then supplant f n.value.text s else s
     | some k =>
       match k.value.items.find? fun i => i.text == n.value.text with
       | none => refuse (n.value.text ++ " is not one of the choices for " ++ f.name ++ ".") s
@@ -261,8 +275,9 @@ def tried (f : Fact) (inputs : List Input) (s : State) : Bool :=
   (s.asides.any fun x => x.fact == f.name && x.inputs == inputs)
     || s.runs.any fun r => r.aside && r.fact == f.name && r.inputs == inputs
 
-/-- A lookup with other values. Nothing that we know changes. A secret one cannot be tried out: that
-it works at all would give away too much. -/
+/-- A lookup with other values. Nothing that we know changes, so whatever they have said will do, and
+not only their latest words. A secret one cannot be tried out: that it works at all would give away too
+much. -/
 def suppose (a : Agent) (now : Time) (s : State) (x : Suppose) : State :=
   match a.find x.fact with
   | none => refuse ("There is no " ++ x.fact ++ ".") s
@@ -274,7 +289,7 @@ def suppose (a : Agent) (now : Time) (s : State) (x : Suppose) : State :=
       else if w.limitOfTries ≤ attempts f w true s then
         refuse (f.name ++ " has been tried too often.") s
       else
-        let other := (takeAll a now x.given s).known
+        let other := (takeAll a now x.given { s with latest := 0 }).known
         if tried f (agreed a other (f.gather other)) s then s
         else if f.ready other then launch a now f other true s
         else refuse ("There is not enough to look up " ++ f.name ++ " yet.") s
@@ -309,11 +324,18 @@ def untimely (s : State) : Bool :=
   s.due || (s.thought.map fun t => t.due).getD false || s.patient || s.leaving
     || s.runs.any fun r => r.aside && !r.late
 
-/-- Turns the next thing to do into a move, if now is the time for it. Nothing is changed, and no
-yes is asked for, while there are words of the person that we have not understood. -/
+/-- They have agreed to it with their latest words: a yes does not outlive what they say next. -/
+def agreedTo (a : Agent) (fact : String) (s : State) : Bool :=
+  ((a.find fact).map fun f =>
+    (f.gather s.known).any fun i => a.isConfirm i.fact).getD false
+
+/-- Turns the next thing to do into a move, if now is the time for it. While there are words of the
+person that we have not understood, no yes is asked for, and nothing is changed but what they have
+just agreed to. -/
 def Todo.move (a : Agent) (s : State) (t : Todo) : Option Move :=
   match t with
-  | .start fact => if !a.isAct fact || (free a s && !s.unread) then some (.start fact) else none
+  | .start fact =>
+    if !a.isAct fact || (free a s && (!s.unread || agreedTo a fact s)) then some (.start fact) else none
   | .tell fact =>
     if free a s && !(a.isConfirm fact && (s.unread || untimely s)) then some (.tell fact) else none
   | _ => none
@@ -407,7 +429,7 @@ def takeNotes (a : Agent) (now : Time) (shown : List String) (notes : Notes) (s 
   if notes.human && a.human then handOff "they need a person" s else s
 
 /-- Its words are complete, and what the person said has been dealt with. It may only settle what it
-was shown, and nothing at all if it was not spoken to the end. -/
+was shown and what no other turn is telling them just now, and nothing if it was not spoken to the end. -/
 def endThought (t : Thought) (s : State) : State :=
   { s with
     thought := none
@@ -416,7 +438,7 @@ def endThought (t : Thought) (s : State) : State :=
     news := s.news || (t.muted && t.due)
     due := s.due || (t.muted && t.due)
     asides := s.asides.map fun x =>
-      if !t.muted && t.asides.contains x.text then { x with turn := some t.id } else x
+      if !t.muted && t.asides.contains x.text && !x.telling s then { x with turn := some t.id } else x
     out := if s.talk.any fun x => x.id == t.id then s.out ++ [.close t.id] else s.out }
 
 /-- The model call is over. It gets another turn if it made a mistake, or if there is something to
@@ -480,21 +502,23 @@ def onThought (a : Agent) (now : Time) (call : Nat) (s : State) : State :=
     if t.id != call then s
     else proceed a now { s with thought := some { t with finished := true } }
 
-/-- Asks the model. If their words may answer a question of ours, that is read by itself. -/
+/-- Asks the model. If their words may answer a question of ours, that is read by itself. What they
+have said no to is not shown as something they want, so that it can be noted if they do after all. -/
 def think (a : Agent) (now : Time) (guess : Option String) (draft : String) (s : State) : State :=
   let question := answered a s
+  let shown := shelve a s
   { s with
     nextId := s.nextId + 1
     thought := some
       { id := s.nextId, since := now, guess := guess, draft := draft, question := question
-        shown := missing a s, wants := s.wants, due := s.due
+        shown := missing a shown, wants := shown.wants, due := s.due
         asides := (s.asides.filter fun x => !x.told s).map fun x => x.text }
     calls := s.calls + 1
     news := false
     due := false
     lull := false
     refused := []
-    out := s.out ++ [.think s.nextId (brief a s) (question.map fun q => q.exchange s)] }
+    out := s.out ++ [.think s.nextId (brief a shown) (question.map fun q => q.exchange s)] }
 
 /-! ## Taking events in -/
 
@@ -533,18 +557,32 @@ def fresh (a : Agent) (now : Time) (s : State) : State :=
     patient := false
     leaving := false }
 
+/-- Takes back whatever is still waiting to be said, and what a model call would add to that. It comes
+again by itself. That it was not heard is noted at once and not when the voice says so, or else the
+model would think that it was. -/
+def withdraw (s : State) : State :=
+  let left := s.talk.filter fun t => t.hearing == .saying
+  { s with
+    thought := s.thought.map fun r =>
+      { r with muted := r.muted || left.any fun t => t.isOf r.id }
+    talk := s.talk.filter fun t => t.hearing != .saying
+    receipts := s.receipts ++ left.filter fun t => t.receipt
+    asides := s.asides.map fun x =>
+      if left.any fun t => x.turn == some t.id then { x with turn := none } else x
+    out := s.out ++ [.hush] }
+
 /-- We were cut off in turn `t`, and it turns out that they did not want to say anything. The model
 goes on from there. If these were its own words, no yes is asked for before that, and whatever is
-waiting to be said after them is taken back. It comes again by itself. -/
+waiting to be said after them is taken back. -/
 def resume (a : Agent) (now : Time) (t : Option Turn) (s : State) : State :=
   let own := (t.map fun t => t.own).getD false
   if t.isSome && (s.news || s.extra < 2) then
+    let s := if own && audible s then withdraw s else s
     { s with
       news := true
       due := s.due || own
       extra := if s.news then s.extra else s.extra + 1
-      owed := some (now + a.pace.first)
-      out := if own && audible s then s.out ++ [.hush] else s.out }
+      owed := some (now + a.pace.first) }
   else if s.news then { s with owed := some (now + a.pace.first) }
   else s
 
@@ -591,7 +629,7 @@ def onPressed (a : Agent) (now : Time) (yes : Bool) (turn : Nat) (s : State) : S
   | none => s
   | some q =>
     let s := abandon (hear (if yes then "[yes]" else "[no]") "" none (fresh a now s))
-    if yes then { grant a now .verified q s with news := s.due }
+    if yes then { grant a now .verified q s with news := s.due, unread := false }
     else { shelve a (decline q s) with news := true }
 
 /-- A question has got through. If they have answered it already, over our last words, that answer
@@ -642,6 +680,8 @@ def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : Stat
   | none => s
   | some t =>
     let through := Text.has text t.core
+    -- If they have spoken since, it was them after all, and we are only told of it late.
+    let theirs := (s.talk.reverse.takeWhile fun x => x.id != id).any fun x => x.who == .person
     let s :=
       { s with
         receipts := if t.receipt && !through then s.receipts ++ [t] else s.receipts
@@ -653,15 +693,15 @@ def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : Stat
             if x.id == id && x.hearing == .saying then { x with hearing := .cut, text := text }
             else x }
     let s := if through then reached a now { t with text := text } false s else s
-    if s.person then s
+    if s.person then
+      -- An answer of which they have not heard a word is still due, even if they only cleared their throat.
+      if t.own && text.isEmpty then { s with news := true, due := true } else s
     else
       let broke := (s.thought.map fun r => t.isOf r.id).getD false
       let s :=
         { s with
           missed := s.missed + 1
           thought := s.thought.map fun r => if broke then { r with muted := true } else r }
-      -- If they have spoken since, it was them after all, and we are only told of it late.
-      let theirs := (s.talk.reverse.takeWhile fun x => x.id != id).any fun x => x.who == .person
       if (s.unread && !broke) || theirs then s else resume a now (some t) s
 
 /-- What work changes, unless the author says: whatever was looked up and can be seen. -/

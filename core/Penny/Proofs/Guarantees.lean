@@ -463,15 +463,15 @@ theorem change_mid (ok : Checked a) {e : Event} {log : List Entry} {n : Nat} {s 
       obtain ⟨k, here, value, _⟩ := real i hi
       rw [← (look_mem here).2, ← value]
       refine look_current (fun x hx => ?_) (fun x hx firm => ?_) (fun x hx supplied => ?_) here
-      · rcases own x hx with hx | supposed
-        · exact (h.holds.known x hx).source
+      · rcases own x hx with ⟨y, hy, fact, value, _, inputs, _⟩ | supposed
+        · rw [← fact, ← value, ← inputs]; exact (h.holds.known y hy).source
         · exact supposed_source ok h.holds supposed
-      · rcases own x hx with hx | supposed
-        · exact (h.holds.known x hx).firm firm
+      · rcases own x hx with ⟨y, hy, fact, _, _, inputs, soft⟩ | supposed
+        · rw [← fact]; exact (h.holds.known y hy).firm (soft.trans firm)
         · rw [supposed.soft] at firm; cases firm
       · rw [lastTold_during]
-        rcases own x hx with hx | supposed
-        · exact h.heeds x hx supplied
+        rcases own x hx with ⟨y, hy, fact, value, _⟩ | supposed
+        · rw [← fact, ← value]; exact h.heeds y hy (fact ▸ supplied)
         · obtain ⟨f, find, given⟩ := supplied
           obtain ⟨g', mem, name, opens, _⟩ := supposed.offered
           have : a.find x.fact = some g' := by rw [name]; exact ok.unique mem

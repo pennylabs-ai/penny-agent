@@ -123,6 +123,10 @@ structure Question where
   inputs : List Input
 deriving Repr, DecidableEq
 
+/-- It was put with a value for `fact`. -/
+def Question.isAbout (q : Question) (fact : String) : Bool :=
+  q.inputs.any fun i => i.fact == fact
+
 /-- Something the model noted down. -/
 structure Note where
   fact : String
@@ -328,9 +332,13 @@ deriving Repr, DecidableEq
 def Question.replied (q : Question) (s : State) : Bool :=
   s.talk.any fun t => t.answers q.turn
 
+/-- The turn that tells them this is still being played. -/
+def Aside.telling (x : Aside) (s : State) : Bool :=
+  (x.turn.map fun id => s.talk.any fun t => t.id == id && t.hearing == .saying).getD false
+
 /-- They have heard it, or the model saw no need to tell them. -/
 def Aside.told (x : Aside) (s : State) : Bool :=
-  (x.turn.map fun id => !s.talk.any fun t => t.id == id && t.hearing == .saying).getD false
+  x.turn.isSome && !x.telling s
 
 /-! ## The notebook -/
 
