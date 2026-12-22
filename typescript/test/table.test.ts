@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bookings, host } from "../examples/table.ts";
+import { diary, host } from "../examples/06-table/agent.ts";
 import { Stage } from "./stage.ts";
 
 const fact = (name: string, value: string, quote: string) => ({ fact: name, value, quote });
@@ -25,9 +25,9 @@ test("the example of the README does what the README says", async () => {
   // The times are looked up again. The one they chose is still free, so only the question is new.
   await stage.says("Sorry, make that Saturday");
   assert.equal(stage.reply, "Sure. A table for 4 on Saturday, January 9, 2027 at 8:30 PM. Shall I book it?");
-  assert.equal(bookings.length, 0);
+  assert.equal(diary.bookings.length, 0);
   await stage.says("yes please");
-  assert.deepEqual(bookings.map(({ guests, day, time }) => [guests, day, time]), [[4, "2027-01-09", "8:30 PM"]]);
+  assert.deepEqual(diary.bookings.map(({ guests, day, time }) => [guests, day, time]), [[4, "2027-01-09", "8:30 PM"]]);
   assert.match(stage.reply, /^It's booked\. See you then! Anything else\?$/);
   assert.deepEqual(stage.errors, []);
 });

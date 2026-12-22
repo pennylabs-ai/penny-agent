@@ -80,8 +80,13 @@ theorem reopen_changes (s : State) : Changes a e 0 s (reopen s) := by
 theorem reopen_same (s : State) : reopen s = { s with question := (reopen s).question } := by
   unfold reopen; split <;> rfl
 
-theorem dropThought_changes (s : State) : Changes a e 0 s (dropThought s) :=
-  .then_ (reopen_changes s) (abandon_changes _)
+theorem dropThought_changes (s : State) : Changes a e 0 s (dropThought s) := by
+  unfold dropThought
+  dsimp only
+  refine .then_ (reopen_changes s) (.then_ (abandon_changes _) ?_)
+  split
+  · exact .same {}
+  · exact .refl _
 
 theorem handOff_changes (reason : String) (s : State) : Changes a e 0 s (handOff reason s) :=
   .then_ (abandon_changes s) (.then_ (.one (.signal _ (.handoff reason) rfl)) (.same {}))
@@ -189,7 +194,8 @@ theorem keepSaid_changes (f : Fact) (mem : f ∈ a.facts) (opens : f.open = true
       (taking.noting means fun _ => quoted_some said) offered
   · split
     · exact .refl s
-    · split <;> exact refuse_changes _ s
+    · repeat' split
+      all_goals exact refuse_changes _ s
 
 theorem takeNote_changes (f : Fact) (mem : f ∈ a.facts) (n : Note) (s : State) (taking : Taking s n)
     (name : n.fact = f.name) : Changes a e 0 s (takeNote now f n s) := by
@@ -312,9 +318,8 @@ theorem takeAll_known (notes : List Note) (s u : State) (known : u.known = s.kno
     · rename_i words
       refine kept _ _ _ _ t mem opens (by simp) ?_ plain offered fine
       exact (taking n hn).noting means fun _ => by rw [← fine.2]; exact quoted_some words
-    · split
-      · exact fine
-      · split <;> exact fine
+    · repeat' split
+      all_goals exact fine
   have noted : ∀ (f : Fact) (n : Note) (t : State), f ∈ a.facts → n ∈ notes → n.fact = f.name →
       Fine t → Fine (takeNote now f n t) := by
     intro f n t mem hn name fine

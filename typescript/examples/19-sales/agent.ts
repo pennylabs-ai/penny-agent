@@ -1,4 +1,11 @@
-import { act, agent, ask, atLeast, atMost, either, infer, lookup, number } from "../src/index.ts";
+/*
+ * 19 · A seller
+ *
+ * It finds out what they need, computes the price, asks a manager for a discount that is too high, and saves the lead
+ * quietly.
+ */
+
+import { act, agent, ask, atLeast, atMost, either, infer, lookup, number } from "../../src/index.ts";
 
 /** Stands in for a CRM and an order system. */
 export const makeOffice = () => ({
@@ -6,11 +13,19 @@ export const makeOffice = () => ({
   orders: [] as { seats: number; monthly: number; discount: number; email: string; key: string }[],
   /** Rings a manager. This one always says no. */
   approve: async (_: { seats: number; discount: number }): Promise<boolean> => false,
+  async save(email: string, need: string) {
+    this.leads.push({ email, need });
+  },
+  async order(deal: { seats: number; monthly: number; discount: number; email: string; key: string }) {
+    this.orders.push(deal);
+    return `order number ${this.orders.length}`;
+  },
 });
 
 export const makeSeller = (office = makeOffice()) => {
   const seats = ask("how many seats they need", { as: number });
-  const discount = ask("the discount they ask for, in percent, 0 if none", { as: number });
+  /** Nobody should be asked whether they want a discount, so the model notes what it has heard. It is read back below. */
+  const discount = infer("the discount that they have asked for, in percent, or 0 if they have not", { as: number });
   const email = ask("their work email");
   const need = infer("what they want to achieve, in one sentence");
 
@@ -25,7 +40,7 @@ export const makeSeller = (office = makeOffice()) => {
     needs: { seats, discount },
     wait: "That needs a manager's approval. Give me a minute.",
     limit: 10 * 60_000,
-    do: (deal) => office.approve(deal),
+    do: async (deal) => office.approve(deal),
   });
 
   const order = act("place an order", {
@@ -37,10 +52,7 @@ export const makeSeller = (office = makeOffice()) => {
     },
     confirm: "That is {quote}, with {discount} percent off, and the invoice goes to {email}. Shall I place the order?",
     wait: "Placing your order.",
-    do: ({ quote, discount, email }, { key }) => {
-      office.orders.push({ ...quote, discount, email, key });
-      return `order number ${office.orders.length}`;
-    },
+    do: async ({ quote, discount, email }, { key }) => office.order({ ...quote, discount, email, key }),
     done: "Your order is in: {order}. You'll get an email in a minute.",
   });
 
@@ -48,8 +60,8 @@ export const makeSeller = (office = makeOffice()) => {
   const lead = act("save the lead", {
     needs: { email, need },
     confirm: false,
-    do: ({ email, need }) => {
-      office.leads.push({ email, need });
+    do: async ({ email, need }) => {
+      await office.save(email, need);
     },
     changes: [],
   });
@@ -70,3 +82,5 @@ export const makeSeller = (office = makeOffice()) => {
     ],
   });
 };
+
+export default makeSeller;

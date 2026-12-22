@@ -10,6 +10,7 @@ Its core is written and proved in Lean and rendered to [`core.ts`](src/core.ts),
 else here is written by hand.
 
 - [What it is, with an example](https://github.com/pennylabs-ai/penny-agent#readme)
+- [Twenty examples, from simple to large](https://github.com/pennylabs-ai/penny-agent/tree/main/typescript/examples)
 - [Guide](https://github.com/pennylabs-ai/penny-agent/blob/main/docs/guide.md)
 - [Guarantees](https://github.com/pennylabs-ai/penny-agent/blob/main/docs/guarantees.md)
 - [Architecture](https://github.com/pennylabs-ai/penny-agent/blob/main/docs/architecture.md)

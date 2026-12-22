@@ -595,7 +595,7 @@ test("another choice counts, even if what is on offer is just being looked up ag
       { note: { facts: [fact("time", "6 PM", "6")] } },
       { note: { facts: [fact("guests", "5"), fact("time", "7 PM", "7")] } },
       ({ prompt }) => {
-        assert.match(prompt.situation, /You still need time/);
+        assert.match(prompt.situation, /Note time \(the time\) now/);
         return { note: { facts: [fact("time", "7 PM", "7")] } };
       },
     ],

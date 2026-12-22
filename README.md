@@ -15,8 +15,16 @@ written in [Lean](https://lean-lang.org), proved there, and rendered to TypeScri
 ```ts
 import { act, agent, ask, choices, date, lookup, no, number, pick } from "penny-agent";
 
-// Your own system. Here it is a list.
-export const bookings: { id: string; guests: number; day: string; time: string }[] = [];
+// Your own system. This one only keeps a list. Yours would call an API.
+export const diary = {
+  bookings: [] as { id: string; guests: number; day: string; time: string }[],
+  async freeTimes(_day: string) {
+    return ["6 PM", "8:30 PM"];
+  },
+  async book(id: string, guests: number, day: string, time: string) {
+    this.bookings.push({ id, guests, day, time });
+  },
+};
 
 const guests = ask("how many guests", { as: number });
 const day = ask("which day", { as: date });
@@ -24,15 +32,18 @@ const day = ask("which day", { as: date });
 const tables = lookup("free tables", {
   needs: { guests, day },
   wait: "Let me check that day.",
-  do: ({ guests }) => (guests > 8 ? no("we have no table for more than eight") : choices(["6 PM", "8:30 PM"], (t) => t)),
+  do: async ({ guests, day }) => {
+    if (guests > 8) no("we have no table for more than eight");
+    return choices(await diary.freeTimes(day), (time) => time);
+  },
 });
 const time = pick("the time they chose", { tables });
 
 const book = act("book a table", {
   needs: { guests, day, time },
   confirm: "A table for {guests} on {day} at {time}. Shall I book it?",
-  do: ({ guests, day, time }, { key }) => {
-    bookings.push({ id: key, guests, day, time });
+  do: async ({ guests, day, time }, { key }) => {
+    await diary.book(key, guests, day, time);
   },
   done: "It's booked. See you then!",
 });
@@ -126,6 +137,9 @@ In a phone call, silence is the worst answer, so the engine is built around it.
 - **Two numbers, not one.** `delays()` reads from a log how long people waited for the first sound, and for the first
   words that were more than a filler.
 
+In the [examples](typescript/examples/README.md#what-came-of-it), half of the replies began within 1.0 seconds with
+`gemini-3.6-flash`, and within 0.5 seconds with `gemini-3.5-flash-lite`.
+
 ## Try it
 
 You need Node 24 or later. The TypeScript core is checked in, so you do not need Lean.
@@ -138,7 +152,8 @@ git clone https://github.com/pennylabs-ai/penny-agent && cd penny-agent/typescri
 npm test
 ```
 
-Then talk to one of the [examples](typescript/examples) in the terminal: `table`, `support`, `sales` or `tutor`.
+Then talk to an agent in the terminal. There are [twenty examples](typescript/examples), from ten lines to a small bank,
+made to be read one after another. Each has its evals, and conversations that were recorded with a real model.
 
 ```bash
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -155,9 +170,9 @@ your browser recognises speech:
 npm run web
 ```
 
-Any provider that speaks the OpenAI chat completions protocol works too: set `PENNY_MODEL` to its model, and
-`OPENAI_API_KEY` and `OPENAI_BASE_URL` as usual. `PENNY_READER` names a smaller, faster model to read whether a reply was
-a yes.
+For Gemini, set `PENNY_MODEL=gemini-3.6-flash` and `GEMINI_API_KEY`. Any other provider that speaks the OpenAI chat
+completions protocol works too: set `PENNY_MODEL` to its model, and `OPENAI_API_KEY` and `OPENAI_BASE_URL` as usual.
+`PENNY_READER` names a smaller, faster model to read whether a reply was a yes.
 
 ## In your application
 
@@ -196,6 +211,7 @@ npm install ../penny-agent/typescript
 
 ## Read on
 
+- [Examples](typescript/examples): twenty agents, to be read one after another.
 - [Guide](docs/guide.md): how to configure an agent, connect a voice, and test it.
 - [Guarantees](docs/guarantees.md): what is proved, what is tested, and what is neither.
 - [Architecture](docs/architecture.md): how it works inside, how Lean becomes TypeScript, how to add a language, and what

@@ -451,7 +451,7 @@ test("a wish that cannot be had gets an answer, even if the model has said yes t
   const buy = act("buy a ticket", { needs: { balance: atLeast(balance, 10) }, confirm: "Buy the ticket?", do: () => {} });
   const stage = await play({ role: "x", can: { buy } }, [
     { say: "Sure, a ticket.", note: { want: "buy" } },
-    ({ prompt }) => ({ say: /is not possible/.test(prompt.situation) ? "I am sorry, your balance is too low." : "" }),
+    ({ prompt }) => ({ say: /cannot go ahead/.test(prompt.situation) ? "I am sorry, your balance is too low." : "" }),
   ], { given: { balance: 5 } });
   await stage.says("A ticket please", 60_000);
   assert.equal(stage.reply, "Sure, a ticket. I am sorry, your balance is too low.");
@@ -464,7 +464,7 @@ test("a wish that cannot be had gets an answer, even if it comes with a yes", as
   const buy = act("buy a ticket", { needs: { balance: atLeast(balance, 10) }, confirm: "Buy the ticket?", do: () => {} });
   const stage = await play({ role: "x", can: { pay, buy } }, [
     { note: { want: "pay" } }, { say: "Sure.", note: { want: "buy" } },
-    ({ prompt }) => ({ say: /is not possible/.test(prompt.situation) ? "I am sorry, your balance is too low for a ticket." : "" }),
+    ({ prompt }) => ({ say: /cannot go ahead/.test(prompt.situation) ? "I am sorry, your balance is too low for a ticket." : "" }),
   ], { given: { balance: 5 } });
   await stage.says("Pay my bill");
   await stage.says("Yes, and a ticket please", 60_000);

@@ -400,7 +400,7 @@ test("a yes is done with its own values, whatever comes with it and whichever is
         const at = messages.findLastIndex((m) => m.who === "person");
         const theirs = messages[at]!.text, first = at === messages.length - 1;
         if (/cleaning/.test(theirs)) return { after: takes, note: { ...(first && { want: "cancel" }), facts: [fact("visit", "cleaning")] } };
-        const missing = /still need visit/.test(situation);
+        const missing = /(still need|Note) visit/.test(situation);
         if (!/Friday/.test(theirs) || (!first && !missing)) return { after: takes, say: "" };
         return { after: takes, note: { ...(first && { want: "move" }), facts: [fact("visit", "check-up"), fact("day", "Friday", "friday")] } };
       };
@@ -445,7 +445,7 @@ test("a question does not wait for work that takes long, nor for work that it ha
     const cancel = act("cancel a visit", { needs: { visit }, confirm: "Cancel the {visit}?", do: () => {} });
     const stage: Stage = await play({ role: "x", can: { report, cancel }, always: { visits }, pace: chatPace }, [
       { note: { want: "report" } }, { note: { want: "cancel", facts: [fact("visit", "cleaning")] } },
-      ({ prompt }) => (/still need visit/.test(prompt.situation) ? { note: { facts: [fact("visit", "cleaning")] } } : { say: "" }),
+      ({ prompt }) => (/(still need|Note) visit/.test(prompt.situation) ? { note: { facts: [fact("visit", "cleaning")] } } : { say: "" }),
     ]);
     await stage.says("Send me a report", 1000);
     await stage.says("And cancel my cleaning", 1000);
@@ -465,7 +465,7 @@ test("a question does not wait for work that takes long, nor for work that it ha
       { note: what === "quiet work" ? { facts: [fact("email", "kim@example.com")] } : { want: "report" } },
       { note: { want: "cancel", facts: [what === "another question" ? fact("fee", "5") : fact("visit", "cleaning")] } },
       ...Array.from({ length: 6 }, () => ({ prompt }: Request): Line =>
-        (/still need visit/.test(prompt.situation) ? { note: { facts: [fact("visit", "cleaning")] } } : { say: "" })),
+        (/(still need|Note) visit/.test(prompt.situation) ? { note: { facts: [fact("visit", "cleaning")] } } : { say: "" })),
     ]);
     await stage.says("Hello, a report to kim@example.com please", 1000);
     assert.equal(sent, 1);

@@ -215,6 +215,8 @@ structure Thought where
   asides : List String := []
   /-- It was shown something that they have to hear before we may ask for a yes. -/
   due : Bool := false
+  /-- It was asked whether they are really leaving. -/
+  parting : Bool := false
   /-- It has handed in its notes. Anything it says after that is ignored. -/
   noted : Bool := false
   /-- Its notes, while they are held back too. -/
@@ -330,6 +332,8 @@ structure State where
   /-- The question that they said yes to with what they said last. -/
   agreed : Option String := none
   fillers : Nat := 0
+  /-- How many have been said since the beginning. They take turns. -/
+  filled : Nat := 0
   /-- How often in a row we were not heard to the end, although nobody interrupted us. -/
   missed : Nat := 0
   /-- Nobody is talking. Check in at this time. -/
@@ -339,6 +343,13 @@ structure State where
   /-- What the model has asked them back about, as we know it. Until they answer, or it has become
   something else, we ask for no yes, because their answer could be taken for one. -/
   recheck : List Input := []
+  /-- What the model has asked them for with its last words. As long as that is missing, we put no question
+  of ours behind it. -/
+  sought : List String := []
+  /-- What they have just said for a choice before there was anything to choose from, as the model noted it. It
+  is reminded of that as soon as the choices are there. It ends when they say something else, because that may
+  have taken it back. -/
+  hints : List Note := []
   /-- In how many turns of theirs in a row it has done so. A model that always lists something must not
   keep us from ever asking. -/
   rechecks : Nat := 0
@@ -425,6 +436,13 @@ done. If they asked for two things at once, the other one is still good. -/
 def Fact.used (f : Fact) (value : Value) (s : State) : Bool :=
   (s.deeds.any fun d => d.inputs.any fun i => i.fact == f.name && i.value.data == value.data)
     || s.known.any fun k => k.fact == f.name && k.spent && k.value.data == value.data
+
+/-- Not only their last words may tell what they want for `fact`. If something has been done with an answer
+already, older words may have been about that, and if it no longer counts, they would not be taken. -/
+def recalls (a : Agent) (s : State) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.lasts.isNone && !f.lapsed s.known).getD false
+    && !(s.deeds.any fun d => a.leads a.depth d.fact fact)
+    && !s.known.any fun k => k.fact == fact && k.spent
 
 /-! ## Needs -/
 

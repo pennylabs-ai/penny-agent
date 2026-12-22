@@ -122,7 +122,7 @@ def Work.limitOfTries (w : Work) : Nat := w.tries.getD 3
 def blocked (a : Agent) (f : Fact) (w : Work) (s : State) : List Todo :=
   let failed := s.failures.filter fun x => x.fact == f.name
   if w.act && failed.any (fun x => x.broke) then
-    [.stuck f.name "we cannot tell whether it went through, so it must not be done again"]
+    [.stuck f.name "something went wrong while it was being done, and nobody can tell whether it was done or not. Say exactly that. It must not be done again"]
   else if w.limitOfTries ≤ attempts f w false s then
     if failed.length < w.limitOfTries then [.busy f.name]
     else [.stuck f.name (((failed.getLast?).map fun x => x.reason).getD "it cannot be done")]

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeClinic, makeReceptionist } from "../examples/support.ts";
+import { makeClinic, makeReceptionist } from "../examples/13-support/agent.ts";
 import { Stage } from "./stage.ts";
 
 const wants = { say: "Of course. What's your phone number and date of birth?", note: { want: "reschedule", asked: ["phone", "birthday"] } };

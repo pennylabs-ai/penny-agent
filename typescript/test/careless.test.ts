@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bookings, host } from "../examples/table.ts";
+import { diary, host } from "../examples/06-table/agent.ts";
 import {
   act, agent, ask, atLeast, atMost, choices, type Condition, Conversation, either, type Fact, given, infer, know, lookup,
   no, number, type Output, pick, type Request, say, ScriptedModel, systemClock, Voice,
@@ -672,7 +672,7 @@ test("names that do not exist are reported to the model", () => {
 });
 
 test("a yes that was typed before the question was on the screen is no answer to it", async () => {
-  bookings.length = 0;
+  diary.bookings.length = 0;
   const said: number[] = [];
   const output: Output = { say: (id) => (said.push(id), talk.heard(id)), hush() {} };
   const facts = [note("guests", "4", "four"), note("day", "2026-12-25", "Friday")];
@@ -694,10 +694,10 @@ test("a yes that was typed before the question was on the screen is no answer to
   assert.equal(talk.asking, said.at(-1));
   talk.said("Yes", seen);
   await clock.pass(100);
-  assert.equal(bookings.length, 0);
+  assert.equal(diary.bookings.length, 0);
   talk.said("Yes", said.at(-1)!);
   await clock.pass(100);
-  assert.equal(bookings.length, 1);
+  assert.equal(diary.bookings.length, 1);
 });
 
 /* Types: these lines are checked by the compiler. */

@@ -17,7 +17,8 @@ for (const [name, path] of Object.entries({ readme: "README.md", guide: "docs/gu
 }
 
 // The README shows an example that can be tried, so it has to be that example.
-const shown = await readFile(new URL("readme.ts", to), "utf8");
-if (!shown.startsWith(await readFile(new URL("../examples/table.ts", import.meta.url), "utf8"))) {
-  throw new Error("the first example of the README is not examples/table.ts");
+const [shown] = (await readFile(new URL("README.md", from), "utf8")).match(/(?<=^```ts\n).*?(?=^```$)/ms)!;
+const example = await readFile(new URL("../examples/06-table/agent.ts", import.meta.url), "utf8");
+if (!example.replace("../../src/index.ts", "penny-agent").includes(shown)) {
+  throw new Error("the first example of the README is not examples/06-table/agent.ts");
 }

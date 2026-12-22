@@ -1,12 +1,17 @@
-/* Talk to an example in the terminal: `npm run chat`, or `npm run chat -- sales`. */
+/*
+ * Talk to an example in the terminal: `npm run chat`, or `npm run chat -- 05`.
+ *
+ * `/yes` and `/no` press the button of the question, and `/tell pin true` is what an application would do: it supplies a
+ * `given`, here with the name `pin`.
+ */
 
 import { createInterface } from "node:readline/promises";
 import { Conversation } from "../src/index.ts";
-import { pickAgent } from "./agents.ts";
-import { explain, modelFromEnv, setUp } from "./models.ts";
+import { load } from "./index.ts";
+import { explain, modelsFromEnv, setUp } from "./models.ts";
 
-const agent = await setUp(() => pickAgent(process.argv[2]));
-const models = await setUp(modelFromEnv);
+const example = await setUp(() => load(process.argv[2] ?? "support"));
+const { model, reader } = await setUp(modelsFromEnv);
 const input = createInterface({ input: process.stdin, output: process.stdout });
 
 /** The utterance that is on the current line. */
@@ -16,8 +21,8 @@ const newline = () => {
   current = undefined;
 };
 
-const talk: Conversation = new Conversation(agent, {
-  ...models,
+const talk: Conversation = new Conversation(await setUp(example.make), {
+  model, ...(reader && { reader }), given: example.start,
   output: {
     say(id, text) {
       if (id !== current) newline();
@@ -40,5 +45,16 @@ const talk: Conversation = new Conversation(agent, {
 });
 
 talk.begin();
-for await (const line of input) talk.said(line);
+for await (const line of input) {
+  const [, command, name, value] = /^\/(yes|no|tell)(?: (\S+) (.+))?$/.exec(line) ?? [];
+  if (command === undefined) talk.said(line);
+  else if (command !== "tell") talk.press(command === "yes");
+  else {
+    try {
+      talk.tell(name!, JSON.parse(value!));
+    } catch (error) {
+      console.log(`(${String(error)})`);
+    }
+  }
+}
 talk.end();

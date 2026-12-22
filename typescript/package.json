@@ -16,9 +16,10 @@
     "prepare": "npm run --silent build",
     "check": "npm run --silent docs && tsc --noEmit",
     "docs": "node test/docs.ts",
-    "test": "node --test \"test/**/*.test.ts\"",
+    "test": "node --test \"test/**/*.test.ts\" \"examples/**/*.test.ts\"",
     "render": "cd ../core && lake exe render typescript ../typescript/src/core.ts",
     "chat": "node examples/chat.ts",
+    "evals": "node examples/evals.ts",
     "web": "node examples/web/server.ts"
   },
   "devDependencies": {

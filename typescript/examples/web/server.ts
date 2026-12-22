@@ -3,11 +3,11 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { chatPace, Conversation, voicePace } from "../../src/index.ts";
-import { agents, pickAgent } from "../agents.ts";
-import { explain, modelFromEnv, setUp } from "../models.ts";
+import { load, names } from "../index.ts";
+import { explain, modelsFromEnv, setUp } from "../models.ts";
 
 const port = Number(process.env["PORT"] ?? 7366);
-const models = await setUp(modelFromEnv);
+const { model, reader } = await setUp(modelsFromEnv);
 const talks = new Map<string, Conversation>();
 
 /** Only our own page may talk to us, and no other site that is open in the same browser. */
@@ -16,13 +16,14 @@ const ours = ({ headers }: IncomingMessage): boolean =>
   hosts.has(headers.host ?? "") && ["same-origin", "none", undefined].includes(headers["sec-fetch-site"] as string | undefined);
 
 /** Opens a conversation. The browser gets what the agent says as server-sent events. */
-function open(name: string, voice: boolean, response: ServerResponse): void {
-  const agent = pickAgent(name);
+async function open(name: string, voice: boolean, response: ServerResponse): Promise<void> {
+  const { make, start } = await load(name);
+  const agent = make();
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   const send = (event: object): void => void response.write(`data: ${JSON.stringify(event)}\n\n`);
   const secret = new Set(agent.spec.facts.filter((f) => f.secret).map((f) => f.name));
   const talk: Conversation = new Conversation(agent, {
-    ...models,
+    model, ...(reader && { reader }), given: start,
     output: {
       pace: voice ? voicePace : chatPace,
       say: (id, text) => send({ kind: "say", id, text }),
@@ -80,7 +81,7 @@ const server = createServer((request, response) => {
     const { pathname, searchParams } = new URL(`http://localhost${request.url}`);
     if (request.method === "POST" && pathname === "/report") return report(request, response);
     if (pathname === "/talk") return open(searchParams.get("agent") ?? "support", searchParams.has("voice"), response);
-    if (pathname === "/agents") return void response.end(JSON.stringify(Object.keys(agents)));
+    if (pathname === "/agents") return void response.end(JSON.stringify(names));
     if (pathname !== "/") return void response.writeHead(404).end();
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(await readFile(new URL("index.html", import.meta.url)));

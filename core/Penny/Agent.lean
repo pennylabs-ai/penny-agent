@@ -271,6 +271,24 @@ def Agent.isAct (a : Agent) (fact : String) : Bool :=
 def Agent.isConfirm (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.confirms).getD false
 
+def Agent.isOpen (a : Agent) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.open).getD false
+
+/-- The model works it out by itself. -/
+def Fact.infers (f : Fact) : Bool :=
+  match f.how with
+  | .infer => true
+  | _ => false
+
+/-- It is a choice from a list. -/
+def Fact.isPick (f : Fact) : Bool :=
+  match f.how with
+  | .pick _ => true
+  | _ => false
+
+def Agent.isPick (a : Agent) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.isPick).getD false
+
 def Agent.wantsButton (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.button).getD false
 
