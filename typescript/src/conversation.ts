@@ -85,7 +85,8 @@ export class Conversation {
   readonly #aloud: ReadonlySet<string>;
   readonly #thoughts = new Map<number, AbortController>();
   readonly #closing = new AbortController();
-  readonly #open = new Set<number>();
+  /** The utterances that may still go on, with what has surely been heard of them. */
+  readonly #open = new Map<number, string>();
   readonly #queue: core.Event[] = [];
   #state = start;
   #time = 0;
@@ -216,10 +217,13 @@ export class Conversation {
     const entry = { time: this.#time, event };
     this.log.push(entry);
     this.#state = core.step(this.spec, entry.time, event, this.#state);
+    if ((event.kind === "heard" || event.kind === "cut") && this.#open.has(event.id)) {
+      this.#open.set(event.id, this.#state.talk.find((t) => t.id === event.id)?.text ?? "");
+    }
     this.#try("reporting a step", () => this.#options.onStep?.(entry, this.#state));
     for (const effect of this.#state.out) {
       const done = this.#try("using the output", () => this.#do(effect));
-      if (!done && effect.kind === "say") this.cut(effect.id, "");
+      if (!done && effect.kind === "say") this.cut(effect.id, this.#open.get(effect.id) ?? "");
     }
     if (this.#state.over) {
       this.#cancelAlarm?.();
@@ -250,7 +254,7 @@ export class Conversation {
         if (this.#open.delete(effect.id)) output.close?.(effect.id);
         return;
       case "say":
-        this.#open.add(effect.id);
+        if (!this.#open.has(effect.id)) this.#open.set(effect.id, "");
         output.say(effect.id, effect.text);
         return;
       case "close":
@@ -301,8 +305,10 @@ export class Conversation {
         if (signal.aborted) return;
         if (chunk.kind === "text") {
           say(sentences.push(chunk.text));
-        } else {
-          say(sentences.end());
+          continue;
+        }
+        say(sentences.end());
+        if (chunk.kind === "note") {
           this.#take({ kind: "noted", call: id, notes: notesOf(this.#agent, chunk.input) });
         }
       }

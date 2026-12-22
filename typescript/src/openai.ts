@@ -37,6 +37,7 @@ export function openai({ model, client = new OpenAI(), extra = {} }: OpenAiOptio
         if (choice === undefined) continue;
         if (choice.delta.content) yield { kind: "text", text: choice.delta.content };
         for (const call of choice.delta.tool_calls ?? []) {
+          if (index === undefined) yield { kind: "spoken" };
           index ??= call.index;
           if (call.index === index) note += call.function?.arguments ?? "";
         }

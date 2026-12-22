@@ -8,35 +8,45 @@ The core is one pure function, `step`: it takes the agent, the time, an event an
 with a list of things to do. Everything that reaches the core is an event: what somebody said, what the model said or
 noted, what your code returned, the passing of time.
 
-Each theorem is about a **whole conversation**: any agent that passed the start-up check, and any list of events, in any
-order and at any time. A model that is wrong, slow or talked into something is just another list of events. So is a
-person who lies, or a reply that comes twice. Nothing is assumed about them.
+Most theorems are about a **whole conversation**: any agent that passed the start-up check, and any list of events, in
+any order and at any time. A model that is wrong, slow or talked into something is just another list of events. So is a
+person who lies, or a reply that comes twice. Nothing is assumed about them. The others are about **one moment**, in
+whatever state the conversation is, or about the configuration alone.
 
-The theorems are in [`Guarantees.lean`](../core/Penny/Proofs/Guarantees.lean) and
-[`Secrets.lean`](../core/Penny/Proofs/Secrets.lean). [`Proofs.lean`](../core/Proofs.lean) fails to build if one of them
-rests on anything but Lean's three standard axioms, and CI has Lean's kernel check every proof a second time.
+They are in [`core/Penny/Proofs`](../core/Penny/Proofs), most of them in
+[`Guarantees.lean`](../core/Penny/Proofs/Guarantees.lean) and [`Secrets.lean`](../core/Penny/Proofs/Secrets.lean).
+[`Proofs.lean`](../core/Proofs.lean) fails to build if one of them rests on anything but Lean's three standard axioms, and
+CI has Lean's kernel check every proof a second time.
 
 ## What is proved
 
+About a whole conversation:
+
 | Theorem | In words |
 |---|---|
-| `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from the person's yes. Never from a model. |
-| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else. The yes belongs to exactly the values that the act is handed: if one of them had changed since, the yes would be gone. Which of them the question says aloud is the subject of `Checked.named`. |
-| `button` | If the question wants a button, nothing but the button counts. |
+| `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from a button that was pressed. Never from a model. |
+| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else, and the reply was made of what the person really said after we began to ask. The yes belongs to exactly the values that the act is handed: if one of them had changed since, the yes would be gone. Which of them the question says aloud is the subject of `Checked.named`. |
+| `button` | If the question wants a button, nothing but the button of that question counts. |
 | `once` | At no point have more acts been started on a yes than yeses have come in. This is a count. That each act has a yes of its own is tested. |
 | `no_repeat` | Before an act is started again, every earlier start of it was answered with a clear "done" or "no". An error or a timeout is not an answer. |
 | `picked` | What was picked is one of the items that your code offered, with your value for it. This also holds for a what-if. |
-| `look_inputs` | Nothing outlives a value that it was made from. Only finished acts stay done when something is forgotten. |
-| `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it, unless it is secret. What was looked up, given or is secret need not be named, so write a price into the question if they should know it. |
 | `never_talks_over` | From the moment somebody starts to speak until they have finished, nothing is said, not even a filler, whatever else happens. |
-| `secrets_kept` | What the model is shown does not depend on the text of secret values. Whether a secret is known, and whether it meets a condition, does show, because it decides what happens next. |
-| `locks_hold` | What the model is shown is the same whatever is written in reference texts whose needs are not met. |
+
+About one moment, in any state, or about the configuration:
+
+| Theorem | In words |
+|---|---|
+| `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it, unless it is secret. What was looked up, given or is secret need not be named, so write a price into the question if they should know it. |
+| `look_inputs` | Nothing that is known outlives a value that it was made from. Only finished acts stay done when something is forgotten. |
+| `secrets_kept` | If the secret values that are known had other texts, the prompt would be the same. |
+| `asides_kept`, `lines_kept` | The same goes for what the model is told of a what-if, and for the lines that the engine says. |
+| `locks_hold` | If other words were written in the reference texts whose needs are not met, the prompt would be the same. |
+
+A secret can still show in what happens because of it: that it is known, whether it met a condition, and whatever your
+code makes of it. If `do` puts a PIN into the result of a lookup that is not secret, the model sees it there.
 
 When a model asks "what if" with `suppose`, the lookup behind it runs with values that are only supposed. `gate` holds
 there too, and none of those values passes for verified. An act is never started that way.
-
-The last two of the list are in `Secrets.lean`, `look_inputs` is in `Known.lean`, `Checked.named` in `Evidence.lean`,
-and the others are in `Guarantees.lean`.
 
 A theorem can be true for a boring reason, for example because nothing is ever started. So `Proofs.lean` also runs an
 agent for which a table is booked when the reply is read as a yes, and not when it is read as anything else.
@@ -50,9 +60,16 @@ and after each one the whole state has to be the same.
 **That the TypeScript around the core does its part.** It calls the models, runs your code, keeps the time and passes on
 words. It is written by hand and small, and it is tested with a scripted model and an artificial clock. Two random tests
 run every time. One sends 1,500 conversations through the core alone, with events that come twice, late or not at all.
-The other plays 300 through everything: a model that notes nonsense, a voice that falls silent, code that fails, and
-somebody who interrupts and presses keys. It compares what was done and what counts as heard with what really came out of
-the loudspeaker.
+The other plays 300 through everything: a model that notes nonsense or is down, a voice that falls silent, a screen that
+is gone, code that fails, and somebody who interrupts and presses keys. It compares what was done and what counts as
+heard with what really came out.
+
+**That nothing is left out of a reply.** It is proved that the model which reads a yes gets words that the person said
+after the question. That it gets all of them is tested. So "yes" is not read without the "but not on Friday" that came
+with it.
+
+**That secrets stay out of a whole conversation.** The same 500 random conversations are held twice, with other secrets
+the second time. Every prompt and every word that is said has to be the same.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
 own. They show what the engine does. They do not show how well a model plays its part.
@@ -70,7 +87,8 @@ Where that is too much of a risk, use `button: true`, or ask for something that 
 
 **What the model notes.** For an `ask` or a `pick` it has to quote words that were really said, and the engine checks
 that they were. Whether "the fifth" means the 5th of January is still its judgement. That is why the question reads the
-values back.
+values back. What they *want* needs no quote at all. So for an act with `confirm: false`, that somebody asked for it is
+the model's word.
 
 **What people say themselves.** `secret` covers what the engine keeps. If somebody says a card number aloud, it is in
 the conversation, and the model and its provider see it. Let such things go through a keypad or a form, and hand the

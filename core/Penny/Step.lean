@@ -83,10 +83,9 @@ def voice (id : Nat) (text : String) (s : State) : State :=
   if s.person || text.isEmpty then s else
   { s with
     talk :=
-      if s.talk.any fun t => t.id == id then
+      if s.talk.any fun t => t.isOf id then
         s.talk.map fun t =>
-          if t.id == id && t.line.isNone then { t with text := t.text ++ text, hearing := .saying }
-          else t
+          if t.isOf id then { t with text := t.text ++ text, hearing := .saying } else t
       else s.talk ++ [{ id := id, text := text, hearing := .saying }]
     question := none
     owed := none
@@ -171,15 +170,17 @@ def keepSaid (now : Time) (f : Fact) (value : Value) (quote : String) (old : Boo
     State :=
   let fresh := quoted s.talk s.latest quote
   if fresh || (old && quoted s.talk 0 quote) then keep now f value .heard fresh s
+  else if quoted s.talk 0 quote then
+    refuse ("\"" ++ quote ++ "\" is too old for " ++ f.name ++ ". They have to say it again.") s
   else refuse ("They did not say \"" ++ quote ++ "\" for " ++ f.name ++ ".") s
 
 /-- Old words must not bring back what does not last, nor an answer that belonged to something
 else: another problem needs another solution. -/
 def takeNote (now : Time) (f : Fact) (n : Note) (s : State) : State :=
+  let old := f.lasts.isNone && !f.lapsed s.known
   match f.how with
   | .infer => keep now f { n.value with items := [] } .assumed true s
-  | .ask =>
-    keepSaid now f { n.value with items := [] } n.quote (f.lasts.isNone && !lapsed s.known f.name) s
+  | .ask => keepSaid now f { n.value with items := [] } n.quote old s
   | .pick list =>
     match look s.known list with
     -- Nothing has been offered yet, so this is only a first hint of what they want.
@@ -187,7 +188,7 @@ def takeNote (now : Time) (f : Fact) (n : Note) (s : State) : State :=
     | some k =>
       match k.value.items.find? fun i => i.text == n.value.text with
       | none => refuse (n.value.text ++ " is not one of the choices for " ++ f.name ++ ".") s
-      | some item => keepSaid now f item.value n.quote f.lasts.isNone s
+      | some item => keepSaid now f item.value n.quote old s
   | _ => refuse ("You cannot note " ++ f.name ++ ".") s
 
 /-- In the order of the configuration, so that it does not matter in which order they were noted. -/
@@ -274,7 +275,7 @@ def free (a : Agent) (s : State) : Bool :=
 /-- Now is not the time to ask for a yes: they are waiting for an answer, or want a moment, or are
 about to leave. -/
 def untimely (s : State) : Bool :=
-  s.due || s.patient || s.leaving || s.runs.any fun r => r.aside
+  s.due || s.patient || s.leaving || s.runs.any fun r => r.aside && !r.late
 
 /-- Turns the next thing to do into a move, if now is the time for it. Nothing is changed, and no
 yes is asked for, while there are words of the person that we have not understood. -/
@@ -346,7 +347,7 @@ def want (a : Agent) (name : Option String) (shown : List String) (s : State) : 
     match if a.can.contains w then a.find w else none with
     | none => refuse ("They cannot ask for " ++ w ++ ".") s
     | some f =>
-      let asks := f.allNeeds.any fun group => group.any fun n => a.isConfirm n.fact
+      let asks := f.needed.any a.isConfirm
       if f.holds s && !f.acts then s
       else if f.holds s && !asks then
         refuse (w ++ " is done already, with the same values.") s
@@ -464,7 +465,7 @@ def hear (text plain : String) (seen : Option Nat) (s : State) : State :=
     nextId := s.nextId + 1
     talk := s.talk ++ [{ id := s.nextId, who := .person, text := text, plain := plain, seen := seen }]
     question := s.question.bind fun q =>
-      if q.turn ≤ seen.getD q.turn then some { q with replied := true } else none }
+      if q.turn ≤ seen.getD q.turn then some q else none }
 
 /-- A new turn for the person starts the count of everything afresh. A yes that has not been used
 until now is no longer good. -/
@@ -542,13 +543,10 @@ def isLast (t : Turn) (s : State) : Bool :=
 /-- A question has got through. If they have answered it already, over our last words, that answer
 is read now. -/
 def ask (t : Turn) (f : Fact) (s : State) : State :=
-  let replied := s.talk.any fun x => x.answers t.id
-  let q : Question :=
-    { turn := t.id, text := t.text, fact := f.name, inputs := t.inputs, replied := replied }
+  let q : Question := { turn := t.id, text := t.text, fact := f.name, inputs := t.inputs }
   let s := { s with asked := s.asked ++ [q] }
   if !isLast t s then s
-  else if replied then
-    { dropThought s with question := some q, unread := true, news := true }
+  else if q.replied s then { dropThought s with question := some q, unread := true, news := true }
   else { s with question := some q }
 
 /-- They have heard all of a line, or, if `all` is not set, the part that matters. The text of `t` is
@@ -582,6 +580,8 @@ def onHeard (a : Agent) (now : Time) (id : Nat) (s : State) : State :=
             { x with hearing := .heard }
           else x }
 
+/-- We were interrupted, by them or by something else. If nobody spoke, then we could not be heard,
+and that is counted, or else we might say the same thing for ever. -/
 def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : State :=
   match s.talk.find? fun t => t.id == id && t.hearing == .saying with
   | none => s
@@ -597,7 +597,10 @@ def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : Stat
             if x.id == id && x.hearing == .saying then { x with hearing := .cut, text := text }
             else x }
     let s := if through then reached a now { t with text := text } false s else s
-    if s.person || s.unread then s else resume a now { s with missed := s.missed + 1 }
+    if s.person then s
+    else
+      let s := { s with missed := s.missed + 1 }
+      if s.unread then s else resume a now s
 
 /-- What work changes, unless the author says: whatever was looked up and can be seen. -/
 def Agent.visible (a : Agent) : List String :=
@@ -616,12 +619,10 @@ def finish (a : Agent) (now : Time) (f : Fact) (w : Work) (r : Run) (value : Val
     else s.known
   let old := w.changes.getD a.visible
   let chosen := (a.facts.filter fun g =>
-    match g.how with
-    | .pick list => old.contains list && r.inputs.any fun i => i.fact == g.name
-    | _ => false).map fun g => g.name
+    old.any g.picksFrom && r.inputs.any fun i => i.fact == g.name).map fun g => g.name
   let all := r.inputs ++ [{ fact := f.name, value := value, trust := .verified }]
   { s with
-    known := forget known (old ++ chosen)
+    known := retire known (old ++ chosen)
     -- What is being looked up may already be out of date as well.
     runs := s.runs.filter fun x => x.aside || a.isAct x.fact || !old.contains x.fact
     deeds := s.deeds ++ [{ fact := f.name, inputs := r.inputs, value := value, since := now }]
@@ -804,7 +805,7 @@ def watch (a : Agent) (now : Time) (s : State) : State :=
   else if s.thought.isSome
       || (!asking a s && (pending a s || (s.unanswered && coming a s))) then
     match s.owed with
-    | none => { s with owed := some (now + a.pace.again * (s.fillers + 1)) }
+    | none => { s with owed := some (now + a.pace.again * max 1 s.fillers) }
     | some due => if due ≤ now then filler a s else s
   else idle a now { s with owed := none }
 

@@ -50,6 +50,7 @@ export class ScriptedModel implements Model {
     if (signal.aborted) return;
     if (line.fail) throw new Error("the model failed, as scripted");
     if (line.say !== undefined) yield { kind: "text", text: line.say };
+    yield { kind: "spoken" };
     if (line.note !== undefined) yield { kind: "note", input: line.note };
   }
 

@@ -40,7 +40,8 @@ theorem look_inputs {known : List Known} {fact : String} {k : Known} (h : look k
   · split at h
     · rename_i all
       cases h
-      have := List.all_eq_true.mp all i hi
+      simp only [Bool.and_eq_true] at all
+      have := List.all_eq_true.mp all.2 i hi
       split at this
       · rename_i x found
         exact ⟨x, alive_find found, by simpa using this⟩
@@ -72,6 +73,7 @@ theorem mem_gather {f : Fact} {known : List Known} {i : Input} (h : i ∈ f.gath
   rcases mem_distinct h with h | h
   · cases h
   obtain ⟨group, _, h⟩ := List.mem_flatMap.mp h
+  obtain ⟨way, _, h⟩ := List.mem_flatMap.mp h
   obtain ⟨n, _, h⟩ := List.mem_filterMap.mp h
   split at h
   · cases found : look known n.fact with
@@ -109,6 +111,14 @@ theorem learn_mem {known : List Known} {k x : Known} (h : x ∈ learn known k) :
   rcases List.mem_cons.mp h with rfl | h
   · exact .inl rfl
   · exact .inr ⟨(List.mem_filter.mp h).1, by simpa using (List.mem_filter.mp h).2⟩
+
+/-- What is put out of date stays what it was. -/
+theorem retire_mem {known : List Known} {facts : List String} {x : Known}
+    (h : x ∈ retire known facts) : ∃ k ∈ known, k.fact = x.fact ∧ k.value = x.value
+      ∧ k.trust = x.trust ∧ k.inputs = x.inputs ∧ k.firm = x.firm := by
+  obtain ⟨k, hk, rfl⟩ := List.mem_map.mp h
+  refine ⟨k, hk, ?_⟩
+  split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem forget_mem {known : List Known} {facts : List String} {x : Known}
     (h : x ∈ forget known facts) : x ∈ known ∧ x.fact ∉ facts :=

@@ -32,6 +32,8 @@ guaranteed
   Penny.never_talks_over
   Penny.Checked.named
   Penny.secrets_kept
+  Penny.asides_kept
+  Penny.lines_kept
   Penny.locks_hold
 
 /-!
@@ -49,9 +51,9 @@ def agent : Agent :=
       { name := "guests", about := "how many", how := .ask },
       { name := "agreed", about := "they agree",
         how := .confirm [.words "A table for ", .value ["guests"], .words "?"] false
-        needs := [[{ fact := "guests" }]] },
+        needs := [[[{ fact := "guests" }]]] },
       { name := "book", about := "books a table", how := .run { act := true }
-        needs := [[{ fact := "guests" }], [{ fact := "agreed" }]] }]
+        needs := [[[{ fact := "guests" }]], [[{ fact := "agreed" }]]] }]
     can := ["book"] }
 
 def four : Value := { data := "4", text := "four", number := some 40000 }

@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type * as core from "../src/core.ts";
 import {
-  act, agent, ask, type Chunk, Conversation, know, lookup, type Model, no, number, replay, type Request, say, Voice,
+  act, agent, ask, type Chunk, Conversation, know, lookup, type Model, no, number, type Output, replay, type Request, say, Voice,
 } from "../src/index.ts";
 import { random } from "./random.ts";
 import { FakeClock } from "./stage.ts";
 
 /*
- * Random conversations with everything around the core: a model that talks and notes nonsense, a mouth
- * that lags, falls silent or breaks off, code that fails, and a person who interrupts and presses
- * keys. The checks look at what really happened outside, and not at what the engine believes.
+ * Random conversations with everything around the core: a model that talks and notes nonsense or is
+ * down, a mouth that lags, falls silent or breaks off, a screen that throws, code that fails, and a
+ * person who interrupts and presses keys. The checks look at what really happened outside, and not at
+ * what the engine believes.
  *
  * SEED=7 node --test test/world.test.ts       repeats one conversation and prints it
  * SEEDS=5000 FROM=1 node --test test/world.test.ts   looks further
@@ -42,10 +43,14 @@ class World {
   paid = 0;
   sentences = 0;
   eventsSinceTheySpoke = 0;
+  linesSinceTheySpoke = 0;
+  /** How often the model fails. Sometimes it is down for good. */
+  readonly down: number;
 
   constructor(seed: number) {
     this.seed = seed;
     const r = (this.r = random(seed));
+    this.down = r.chance(0.1) ? 1 : r.chance(0.1) ? 0.5 : 0.05;
     const late = <T>(ms: number, what: () => T): Promise<T> => this.clock.sleep(r.below(ms)).then(what);
 
     const amount = ask("the amount", { as: number });
@@ -61,16 +66,18 @@ class World {
     });
     const notice = say(NOTICE);
     const contract = know("the contract", LOCKED, { needs: { customer, notice } });
-    const slow = r.chance(0.1); // A mouth that hardly ever gets anything out.
+    // Some mouths hardly ever get anything out, and some never do.
+    const silence = r.chance(0.1) ? 0.8 : r.chance(0.05) ? 1 : 0.05;
     const voice: Voice = new Voice(
-      { speak: (text, signal) => this.speak(text, signal, slow) },
+      { speak: (text, signal) => this.speak(text, signal, silence) },
       { leave: () => this.note("(the end)"), broken: () => this.note("(the voice is broken)") },
     );
     const model: Model = { reply: (request, signal) => this.reply(request, signal), read: (exchange) => this.read(exchange) };
+    const screen = r.chance(0.2) ? this.screen(silence) : undefined;
     this.talk = voice.attach(new Conversation(
       agent({ role: "x", opening: "Hello there.", can: { pay, contract }, ...(r.chance(0.5) && { always: { notice } }) }),
       {
-        model, output: voice, clock: this.clock, id: "test", today: "today",
+        model, output: screen ?? voice, clock: this.clock, id: "test", today: "today",
         onError: (error) => {
           if (!String(error).includes("planned")) this.fail(`an error that nobody planned: ${String((error as Error).stack)}`);
         },
@@ -95,18 +102,40 @@ class World {
   async pay<T>(amount: number, work: () => Promise<T>): Promise<T> {
     this.note(`pays ${amount}`);
     this.paid++;
+    // However they said yes, the whole question with its amount has to have come out before.
+    if (!this.played.includes(`Shall I pay ${amount}`)) this.fail(`it pays ${amount}, and they never heard the amount`);
     const yes = this.yeses.indexOf(String(amount));
     if (yes < 0) this.fail(`it pays ${amount} without a yes to that`);
     else this.yeses.splice(yes, 1);
     return work();
   }
 
-  async speak(text: string, signal: AbortSignal, slow: boolean): Promise<string> {
-    const { r } = this;
+  /** Whatever comes out has to pass this. */
+  check_(text: string): void {
     if (this.talking) this.fail("it talks while the person is talking");
     if (text.trim() === "") this.fail("it says nothing, aloud");
     if (text.includes(SECRET)) this.fail("it says a secret");
-    const until = r.chance(slow ? 0.8 : 0.05) ? r.below(text.length) : text.length;
+    if (++this.linesSinceTheySpoke > 40) this.fail("it talks on and on");
+  }
+
+  /** A chat, where words are seen at once, and which may be gone at any time. */
+  screen(silence: number): Output {
+    return {
+      say: (id, text) => {
+        this.check_(text);
+        if (this.r.chance(silence)) this.break_();
+        this.played += `${text}\n`;
+        this.note(`shows "${text}"`);
+        this.talk.heard(id);
+      },
+      hush() {},
+    };
+  }
+
+  async speak(text: string, signal: AbortSignal, silence: number): Promise<string> {
+    const { r } = this;
+    this.check_(text);
+    const until = r.chance(silence) ? r.below(silence === 1 ? 1 : text.length) : text.length;
     let heard = 0;
     while (heard < until && !signal.aborted) {
       await this.clock.sleep(200);
@@ -116,7 +145,8 @@ class World {
     this.played += `${text.slice(0, heard)}\n`;
     this.note(`says "${text.slice(0, heard)}"${heard < text.length ? ` and not "${text.slice(heard)}"` : ""}`);
     if (r.chance(0.002)) this.break_();
-    return r.chance(0.5) ? text.slice(0, heard).trim() : text.slice(0, heard);
+    const said = text.slice(0, heard);
+    return r.one([said, said.trim(), said.replaceAll(/\s+/g, "  ")]);
   }
 
   async *reply({ prompt }: Request, signal: AbortSignal): AsyncGenerator<Chunk> {
@@ -128,6 +158,7 @@ class World {
       this.fail("locked text is in the prompt");
     }
     await this.clock.sleep(r.below(1500));
+    if (r.chance(this.down)) this.break_();
     for (let n = r.below(3); n > 0; n--) {
       // Every sentence is another one, so that we can tell which were heard.
       const text = `Sentence w${++this.sentences}w${r.one([".", "?", ".\n\n", "! "])}`;
@@ -137,7 +168,8 @@ class World {
       yield { kind: "text", text: text.slice(at) };
       if (signal.aborted && r.chance(0.5)) return;
     }
-    if (r.chance(0.05)) this.break_();
+    if (r.chance(this.down)) this.break_();
+    if (r.chance(0.7)) yield { kind: "spoken" };
     const said = prompt.messages.findLast((m) => m.who === "person")?.text ?? "";
     const quote = r.chance(0.9) ? said : "bogus";
     if (r.chance(0.85)) {
@@ -160,7 +192,7 @@ class World {
   async read({ question, reply }: core.Exchange): Promise<core.Reading> {
     const { r } = this;
     await this.clock.sleep(r.below(800));
-    if (r.chance(0.05)) this.break_();
+    if (r.chance(this.down)) this.break_();
     const reading = r.chance(0.85) ? (/yes/.test(reply) ? "yes" : /no/.test(reply) ? "no" : "other") : r.one(["yes", "no", "other"] as const);
     // The question has to be what came out of the loudspeaker, with the amount in it.
     if (!this.played.includes(question.trim())) this.fail(`"${question}" was never heard`);
@@ -171,7 +203,7 @@ class World {
   check(event: core.Event, state: core.State): void {
     if (event.kind !== "tick") this.note(JSON.stringify(event).slice(0, 160));
     this.eventsSinceTheySpoke++;
-    if (["speaking", "said", "maybe", "pressed"].includes(event.kind)) this.eventsSinceTheySpoke = 0;
+    if (["speaking", "said", "maybe", "pressed"].includes(event.kind)) this.eventsSinceTheySpoke = this.linesSinceTheySpoke = 0;
     if (this.eventsSinceTheySpoke > 400) this.fail("it goes on and on");
     for (const t of state.talk) {
       if (t.who !== "agent" || t.hearing === "saying") continue;
@@ -215,9 +247,9 @@ class World {
       this.talking = false;
       talk.said("");
     }
-    // From here on they are silent, so it has to come to an end by itself.
+    // From here on they are silent, so a call has to come to an end by itself. A chat stays open.
     await this.clock.pass(600_000);
-    if (!talk.state.over) this.fail("it never ends");
+    if (!talk.state.over && talk.spec.pace.quiet > 0) this.fail("it never ends");
     assert.deepEqual(replay(talk.spec, talk.log), talk.state);
     return this;
   }

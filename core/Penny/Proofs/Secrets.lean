@@ -1,11 +1,13 @@
-import Penny.Brief
+import Penny.Proofs.Evidence
 
 /-!
 # The model cannot be made to tell what it was never told
 
-What the model is shown would be the same, letter for letter, if every secret value in the notebook
-were blotted out, and if every reference text whose needs are not met were empty. So nothing it says
-can give them away.
+These theorems are about how words are made, at any moment of any conversation. The prompt is made
+from the notebook, and the text of a value gets into the notebook's other parts in two ways only: in
+the results of what-ifs, and in the lines that the engine says. In none of the three does it make a
+difference what the text of a secret value is. And the prompt is the same, letter for letter, if
+every reference text whose needs are not met is empty.
 -/
 
 namespace Penny
@@ -27,7 +29,7 @@ section
 variable {a : Agent}
 
 theorem blot_same (k : Known) : (k.blot a).fact = k.fact ∧ (k.blot a).trust = k.trust
-    ∧ (k.blot a).inputs = k.inputs ∧ (k.blot a).firm = k.firm
+    ∧ (k.blot a).inputs = k.inputs ∧ (k.blot a).firm = k.firm ∧ (k.blot a).spent = k.spent
     ∧ (k.blot a).value.data = k.value.data ∧ (k.blot a).value.number = k.value.number := by
   unfold Known.blot; split <;> simp
 
@@ -46,12 +48,13 @@ theorem alive_blot (known : List Known) : ∀ (fuel : Nat) (fact : String),
     cases known.find? fun k => k.fact == fact with
     | none => rfl
     | some k =>
-      simp only [Option.map_some, (blot_same k).2.2.1, (blot_same k).2.2.2.1, ih]
+      simp only [Option.map_some, (blot_same k).2.2.1, (blot_same k).2.2.2.1,
+        (blot_same k).2.2.2.2.1, ih]
       have go : ∀ c d : Bool, c = d → (if c = true then some (k.blot a) else none)
           = (if d = true then some k else none).map (Known.blot a) := by
         rintro c _ rfl; split <;> rfl
       refine go _ _ ?_
-      congr 1; funext i
+      congr 2; funext i
       cases alive fuel known i.fact <;> simp [blot_same]
 
 theorem look_blot (known : List Known) (fact : String) :
@@ -147,13 +150,18 @@ theorem todo_blot (s : State) : ∀ (fuel : Nat) (name : String),
       split
       · rfl
       · congr 1
+        refine List.map_congr_left fun way _ => ?_
+        rw [List.flatMap_def, List.flatMap_def]
+        congr 1
         refine List.map_congr_left fun n _ => ?_
-        cases looked : look s.known n.fact with
-        | none => rfl
-        | some k =>
-          cases find : a.find n.fact with
+        split
+        · rfl
+        · cases looked : look s.known n.fact with
           | none => rfl
-          | some g => simp only [Option.map_some, unfit_blot looked find]
+          | some k =>
+            cases find : a.find n.fact with
+            | none => rfl
+            | some g => simp only [Option.map_some, unfit_blot looked find]
 
 theorem plan_blot (s : State) (name : String) : plan a (s.blot a) name = plan a s name := by
   unfold plan; rw [todo_blot]
@@ -206,8 +214,8 @@ theorem deeds_blot (s : State) :
   unfold deedLine Deed.blot
   cases secret : a.isSecret d.fact <;> simp [secret]
 
-/-- **Secrets stay secret.** What the model is shown is the same whatever the secret values in the
-notebook are. -/
+/-- **Secrets stay secret.** What the model is shown is the same whatever the texts of the secret
+values in the notebook are. -/
 theorem secrets_kept (s : State) : brief a (s.blot a) = brief a s := by
   have situations : situation a (s.blot a) = situation a s := by
     unfold situation openLines wantLines shelvedLines closingLines refusedLine wornLine
@@ -221,6 +229,143 @@ theorem secrets_kept (s : State) : brief a (s.blot a) = brief a s := by
   unfold brief
   rw [situations]
   rfl
+
+/-- The same for the values that something was built from. -/
+def Input.blot (a : Agent) (i : Input) : Input :=
+  if a.isSecret i.fact then { i with value := { i.value with text := "", items := [] } } else i
+
+theorem blot_fact (i : Input) : (i.blot a).fact = i.fact := by
+  unfold Input.blot; split <;> rfl
+
+/-- **What-ifs keep them too.** The result of one is the same whatever the texts of the secret values
+are that it was looked up with. (A secret fact cannot itself be tried out.) -/
+theorem asides_kept (r : Run) (result : String) :
+    asideLine a { r with inputs := r.inputs.map (Input.blot a) } result = asideLine a r result := by
+  have same : ((r.inputs.map (Input.blot a)).filter fun i => !a.isSecret i.fact)
+      = r.inputs.filter fun i => !a.isSecret i.fact := by
+    rw [List.filter_map]
+    have : ((fun i : Input => !a.isSecret i.fact) ∘ Input.blot a) = fun i => !a.isSecret i.fact := by
+      funext i; simp only [Function.comp, blot_fact]
+    rw [this]
+    refine (List.map_congr_left fun i hi => ?_).trans (List.map_id _)
+    have plain := (List.mem_filter.mp hi).2
+    simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at plain
+    simp [Input.blot, plain]
+  unfold asideLine
+  dsimp only
+  rw [same]
+
+/-- A line that names no secret is the same whatever they are. -/
+theorem fill_kept {line : Line} (plain : ∀ p ∈ line, ∀ facts, p = .value facts →
+    ∀ fact ∈ facts, a.isSecret fact = false) (inputs : List Input) :
+    fill line (inputs.map (Input.blot a)) = fill line inputs := by
+  have piece : ∀ p ∈ line, p.fill (inputs.map (Input.blot a)) = p.fill inputs := by
+    intro p hp
+    cases p with
+    | words text => rfl
+    | value facts =>
+      have same : facts.filterMap (fun fact =>
+            ((inputs.map (Input.blot a)).find? fun i => i.fact == fact).map fun i => i.value.text)
+          = facts.filterMap fun fact =>
+            (inputs.find? fun i => i.fact == fact).map fun i => i.value.text := by
+        have each : ∀ (l : List String) (g h : String → Option String), (∀ x ∈ l, g x = h x) →
+            l.filterMap g = l.filterMap h := by
+          intro l g h same
+          induction l with
+          | nil => rfl
+          | cons x rest ih =>
+            rw [List.filterMap_cons, List.filterMap_cons, same x (by simp),
+              ih fun y hy => same y (by simp [hy])]
+        refine each _ _ _ fun fact hf => ?_
+        rw [List.find?_map]
+        have : ((fun i : Input => i.fact == fact) ∘ Input.blot a) = fun i => i.fact == fact := by
+          funext i; simp only [Function.comp, blot_fact]
+        rw [this]
+        cases found : inputs.find? fun i => i.fact == fact with
+        | none => rfl
+        | some i =>
+          have name : i.fact = fact := by simpa using List.find?_some found
+          simp [Input.blot, name, plain _ hp facts rfl fact hf]
+      unfold Piece.fill
+      dsimp only
+      rw [same]
+  unfold fill
+  generalize "" = sofar
+  induction line generalizing sofar with
+  | nil => rfl
+  | cons p rest ih =>
+    simp only [List.foldl_cons]
+    rw [piece p (by simp)]
+    exact ih (fun q hq => plain q (by simp [hq])) (fun q hq => piece q (by simp [hq])) _
+
+theorem gist_mem {line : Line} : ∀ p ∈ gist line, p ∈ line := by
+  have go : ∀ (rest : Line) (split : Split), (∀ p ∈ split.seen, p ∈ line) → (∀ p ∈ split.kept, p ∈ line) →
+      (∀ p ∈ rest, p ∈ line) → ∀ p ∈ (rest.foldl (fun (s : Split) piece =>
+        let seen := s.seen ++ [piece]
+        match piece with
+        | .words _ => { s with seen := seen }
+        | .value _ => { seen := seen, kept := seen }) split).kept, p ∈ line := by
+    intro rest
+    induction rest with
+    | nil => exact fun _ _ kept _ => kept
+    | cons x rest ih =>
+      intro split seen kept all
+      have more : ∀ p ∈ split.seen ++ [x], p ∈ line := by
+        intro p hp
+        rcases List.mem_append.mp hp with hp | hp
+        · exact seen p hp
+        · rw [List.mem_singleton.mp hp]; exact all x (by simp)
+      rw [List.foldl_cons]
+      refine ih _ ?_ ?_ fun p hp => all p (by simp [hp])
+      · cases x <;> exact more
+      · cases x
+        · exact kept
+        · exact more
+  unfold gist
+  dsimp only
+  split
+  · exact fun _ h => h
+  · exact go line {} (by simp) (by simp) fun _ h => h
+
+/-- **So do the lines that the engine says.** In an agent that passed the check every line comes out
+the same, and so does its part that has to get through, whatever the texts of the secret values
+are. -/
+theorem lines_kept (ok : Checked a) {f : Fact} (mem : f ∈ a.facts) {line : Line} (its : line ∈ f.lines)
+    (inputs : List Input) :
+    fill line (inputs.map (Input.blot a)) = fill line inputs
+      ∧ fill (gist line) (inputs.map (Input.blot a)) = fill (gist line) inputs := by
+  unfold Checked Agent.problems at ok
+  simp only [List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at ok
+  have shape := ok.1.2 f mem
+  have plain : ∃ what more, lineProblems a f what line more = [] := by
+    unfold howProblems workProblems at shape
+    unfold Fact.lines at its
+    split at its <;> rename_i how
+    · simp only [how, List.append_eq_nil_iff] at shape
+      rcases List.mem_cons.mp its with rfl | its
+      · exact ⟨_, _, shape.1.1.1.1.1.1⟩
+      · rw [List.mem_singleton.mp its]; exact ⟨_, _, shape.1.1.1.1.1.2⟩
+    · simp only [how, List.append_eq_nil_iff] at shape
+      rw [List.mem_singleton.mp its]; exact ⟨_, _, shape.1⟩
+    · simp only [how, List.append_eq_nil_iff] at shape
+      rw [List.mem_singleton.mp its]; exact ⟨_, _, shape.1.1⟩
+    · cases its
+  obtain ⟨what, more, plain⟩ := plain
+  have plain : ∀ p ∈ line, ∀ facts, p = .value facts → ∀ fact ∈ facts, a.isSecret fact = false := by
+    rintro p hp facts rfl fact hf
+    have := List.flatMap_eq_nil_iff.mp plain _ hp
+    simp only [List.append_eq_nil_iff] at this
+    obtain ⟨sure, each⟩ := this
+    have each := List.filterMap_eq_nil_iff.mp each fact hf
+    unfold Agent.isSecret
+    split at each
+    · rename_i g find
+      simp only [find, Option.map_some, Option.getD_some]
+      simpa using each
+    · split at sure
+      · rename_i there; rw [ite_eq_left there] at each; cases each
+      · cases sure
+  exact ⟨fill_kept plain inputs, fill_kept (fun p hp => plain p (gist_mem p hp)) inputs⟩
 
 /-! ## Texts that are still locked -/
 
@@ -340,13 +485,18 @@ theorem todo_lock (s : State) : ∀ (fuel : Nat) (name : String),
       split
       · rfl
       · congr 1
+        refine List.map_congr_left fun way _ => ?_
+        rw [List.flatMap_def, List.flatMap_def]
+        congr 1
         refine List.map_congr_left fun n _ => ?_
-        cases look s.known n.fact with
-        | none => rfl
-        | some k =>
-          cases a.find n.fact with
+        split
+        · rfl
+        · cases look s.known n.fact with
           | none => rfl
-          | some g => simp only [Option.map_some, unfit_lock]
+          | some k =>
+            cases a.find n.fact with
+            | none => rfl
+            | some g => simp only [Option.map_some, unfit_lock]
 
 theorem plan_lock (s : State) (name : String) : plan (a.lock known) s name = plan a s name := by
   unfold plan
@@ -422,12 +572,12 @@ theorem locks_hold (s : State) : brief (a.lock s.known) s = brief a s := by
       unfold closingLines
       rw [missing_lock]
       have : ∀ w : Option String,
-          ((w.bind fun w => (a.lock s.known).find w).map fun f => f.allNeeds)
-            = (w.bind fun w => a.find w).map fun f => f.allNeeds := by
+          ((w.bind fun w => (a.lock s.known).find w).map fun f => f.needed)
+            = (w.bind fun w => a.find w).map fun f => f.needed := by
         intro w
         cases w with
         | none => rfl
-        | some w => exact asked_lock _ lock_allNeeds w
+        | some w => exact asked_lock _ (fun f => by unfold Fact.needed; rw [lock_allNeeds]) w
       simp only [plan_lock, this, funext isConfirm_lock]
     have question : questionLines (a.lock s.known) s = questionLines a s := by
       unfold questionLines

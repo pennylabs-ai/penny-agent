@@ -41,13 +41,6 @@ def Fact.spoken (f : Fact) : Option Line :=
   | .confirm line _ => some line
   | _ => none
 
-/-- The same question, except that they may have replied to it. -/
-structure Question.like (p q : Question) : Prop where
-  turn : p.turn = q.turn := by rfl
-  text : p.text = q.text := by rfl
-  fact : p.fact = q.fact := by rfl
-  inputs : p.inputs = q.inputs := by rfl
-
 /-- A yes of the person. -/
 def Event.isYes : Event → Bool
   | .pressed yes _ => yes
@@ -89,6 +82,13 @@ structure Supposed (a : Agent) (s : State) (k : Known) : Prop where
   offered : ∃ f ∈ a.facts, k.fact = f.name ∧ ∀ list, f.how = .pick list →
     ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, k.value = item.value
 
+/-- Words of the person are never on their way: they stay what they were, and are only added when
+the person has said them. -/
+def Heard (e : Event) (s : State) (t : Turn) : Prop :=
+  t ∈ s.talk ∨ (∃ x ∈ s.talk, x.who = .person ∧ x.hearing = .saying)
+    ∨ (t.hearing = .heard ∧ t.id < s.nextId
+      ∧ (t.plain.isEmpty = false → s.out = [] ∧ e = .said t.text t.plain t.seen))
+
 /-- A change, and how many times a yes of the person was taken in by it. -/
 inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   | other {s t : State} (same : Same s t) : Change a e 0 s t
@@ -100,7 +100,8 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
       (last : b = false → e.ends = true) :
       Change a e 0 s { s with person := b }
   /-- Exact words. If they are a line of the configuration, they are just that, filled in. -/
-  | say (s : State) (t : Turn) (silent : s.person = false)
+  | say (s : State) (t : Turn) (silent : s.person = false) (ours : t.who = .agent)
+      (id : t.id = s.nextId)
       (exact : ∀ name, t.line = some name → ∃ f line, a.find name = some f
         ∧ f.spoken = some line ∧ t.text = fill line t.inputs
         ∧ t.core = fill (gist line) t.inputs) :
@@ -111,7 +112,8 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
   /-- What was said is added to, heard, cut off or left out. Our exact words stay what they were for
   as long as they are on their way. -/
   | talk (s : State) (ts : List Turn)
-      (old : ∀ t ∈ ts, t.hearing = .saying → t.line = none ∨ t ∈ s.talk) :
+      (old : ∀ t ∈ ts, t.hearing = .saying → t.line = none ∨ t ∈ s.talk)
+      (theirs : ∀ t ∈ ts, t.who = .person → Heard e s t) :
       Change a e 0 s { s with talk := ts }
   /-- Application code is started, with values that meet all its needs. Each of them is known, or
   supposed for a what-if. If the code changes something, then these are all values that we know,
@@ -149,15 +151,24 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
       Change a e 0 s { s with known := learn s.known k }
   | forget (s : State) (keep : Known → Bool) :
       Change a e 0 s { s with known := s.known.filter keep }
-  /-- The model is asked. If they have replied to a question, that is read by itself. -/
+  /-- What was looked up is out of date, and what was chosen has been used. -/
+  | retire (s : State) (facts : List String) :
+      Change a e 0 s { s with known := retire s.known facts }
+  /-- The model is asked. If they have replied to a question, that is read by itself: the question as
+  they heard it, and what they said since. The last of it may still be a guess. -/
   | think (s : State) (t : Thought) (prompt : Prompt) (x : Option Exchange) (unread : t.reading = none)
-      (question : ∀ q, t.question = some q → a.wantsButton q.fact = false
-        ∧ ∃ p reply, s.question = some p ∧ q.like p ∧ x = some { question := q.text, reply := reply }) :
+      (question : ∀ q, t.question = some q → a.wantsButton q.fact = false ∧ s.question = some q
+        ∧ ∃ parts, parts ≠ [] ∧ x = some { question := q.text, reply := " ".intercalate parts }
+          ∧ ∀ part ∈ parts, (∃ u ∈ s.talk, u.answers q.turn = true ∧ u.text = part)
+            ∨ (t.guess.isSome = true ∧ part = t.draft)) :
       Change a e 0 s { s with thought := some t, out := s.out ++ [.think t.id prompt x] }
   | unthink (s : State) : Change a e 0 s { s with thought := none }
+  /-- A guess is only taken for what they said once they have said just that. -/
   | mind (s : State) (t u : Thought) (thought : s.thought = some t) (id : u.id = t.id)
       (question : u.question = t.question ∨ u.question = none)
-      (reading : u.reading = t.reading) :
+      (reading : u.reading = t.reading)
+      (guess : (u.guess = t.guess ∧ u.draft = t.draft) ∨ (u.guess = none ∧ (u.question.isSome = true →
+        ∃ plain seen, plain.isEmpty = false ∧ e = .said t.draft plain seen))) :
       Change a e 0 s { s with thought := some u }
   /-- How their reply was read. -/
   | read (s : State) (t : Thought) (reading : Reading) (thought : s.thought = some t)
@@ -172,8 +183,6 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
       (is : t.line = some q.fact) (found : a.find q.fact = some f) (how : f.how = .confirm line button)
       (turn : q.turn = t.id) (inputs : q.inputs = t.inputs) :
       Change a e 0 s { s with question := some q }
-  | replied (s : State) (p q : Question) (question : s.question = some p) (like : q.like p) :
-      Change a e 0 s { s with question := some q }
   | unask (s : State) : Change a e 0 s { s with question := none }
   /-- A yes from a button. -/
   | pressed (s : State) (q : Question) (k : Known) (question : s.question = some q)
@@ -182,7 +191,7 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
       Change a e 1 s { s with question := none, known := learn s.known k }
   /-- A yes that was read. -/
   | agreed (s : State) (t : Thought) (q : Question) (k : Known) (thought : s.thought = some t)
-      (question : t.question = some q) (yes : t.reading = some .yes)
+      (question : t.question = some q) (yes : t.reading = some .yes) (sure : t.guess = none)
       (fact : k.fact = q.fact) (inputs : k.inputs = q.inputs) (trust : k.trust = .heard)
       (soft : k.firm = false) :
       Change a e 0 s

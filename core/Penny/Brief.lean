@@ -130,7 +130,7 @@ def questionLines (a : Agent) (s : State) : List String :=
   | none => []
   | some q =>
     ["The engine asked them: \"" ++ q.text ++ "\"",
-     if !q.replied then "They have not answered yet."
+     if !q.replied s then "They have not answered yet."
      else if a.wantsButton q.fact then
        "Only the button or key for it counts as a yes. If they agreed in words, ask them to use it. The engine repeats its question."
      else
@@ -168,7 +168,7 @@ def closingLines (a : Agent) (s : State) : List String :=
   match missing a s with
   | [last] =>
     let next := (s.wants.find? fun w => !(plan a s w).any Todo.isStuck).bind fun w => a.find w
-    let needs := ((next.map fun f => f.allNeeds).getD []).flatMap fun group => group.map fun n => n.fact
+    let needs := (next.map fun f => f.needed).getD []
     if needs.contains last && needs.any a.isConfirm then
       ["Once you have that, the engine reads everything back and asks for their yes. Do not ask for it yourself."]
     else []
@@ -196,7 +196,7 @@ def message (t : Turn) : Message :=
 /-- The question that their latest words may answer, if they did not have to press a button. -/
 def answered (a : Agent) (s : State) : Option Question :=
   s.question.bind fun q =>
-    if q.replied && s.unread && !a.wantsButton q.fact then some q else none
+    if q.replied s && s.unread && !a.wantsButton q.fact then some q else none
 
 /-- The question and what they said since, for a separate reading. -/
 def Question.exchange (q : Question) (s : State) : Exchange :=

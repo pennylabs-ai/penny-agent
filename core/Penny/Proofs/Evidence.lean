@@ -15,24 +15,41 @@ open scoped List
 /-- The agent has passed the check. The SDK refuses to build one that has not. -/
 def Checked (a : Agent) : Prop := a.problems = []
 
-/-- We said the line of `fact`, with these values filled in, and they heard it: all of it, or at
-least as far as its last value. `text` is what they heard. -/
-def Asked (a : Agent) (fact : String) (inputs : List Input) (turn : Nat) (text : String)
-    (entries : List Entry) : Prop :=
-  ∃ f line button heard, a.find fact = some f ∧ f.how = .confirm line button
-    ∧ entries = [.did (.say turn (fill line inputs)), .took heard]
-    ∧ ((heard = .heard turn ∧ text = fill line inputs)
+/-- `words` are the line of `fact` with these values filled in, and `heard` reports that they got
+through when we said them in turn `turn`: all of them, or at least as far as the last value. `text`
+is what the person heard. -/
+def Asked (a : Agent) (fact : String) (inputs : List Input) (turn : Nat) (words text : String)
+    (heard : Event) : Prop :=
+  ∃ f line button, a.find fact = some f ∧ f.how = .confirm line button ∧ words = fill line inputs
+    ∧ ((heard = .heard turn ∧ text = words)
       ∨ (heard = .cut turn text ∧ Text.has text (fill (gist line) inputs) = true))
 
-/-- They said yes to exactly this. We asked, they heard it, and then they either pressed the button
-of that question, or said something that a model read as a yes. It was shown nothing but the question
-as they heard it and their reply, and a question that wants a button is never read this way. -/
+/-- We asked for exactly this, they heard it, and then they pressed the button of that question. -/
+def Pressed (a : Agent) (log : List Entry) (fact : String) (inputs : List Input) : Prop :=
+  ∃ turn words text heard, Asked a fact inputs turn words text heard
+    ∧ [.did (.say turn words), .took heard, .took (.pressed true turn)] <+ log
+
+/-- The person said `part`, after we had begun to say `words` in turn `turn`. -/
+def Replied (log : List Entry) (turn : Nat) (words part : String) : Prop :=
+  ∃ plain seen, plain.isEmpty = false
+    ∧ [.did (.say turn words), .took (.said part plain seen)] <+ log
+
+/-- What a model was given to read, and all of it: the question as they heard it, and a reply. -/
+def asRead (id : Nat) (prompt : Prompt) (text : String) (parts : List String) : Entry :=
+  .did (.think id prompt (some { question := text, reply := " ".intercalate parts }))
+
+/-- We asked for exactly this, they heard it, and a model read what they said as a yes. It was shown
+nothing but the question as they heard it and their reply, and that is made of what they really said
+after we had begun to ask. A question that wants a button is never read this way. -/
+def ReadAsYes (a : Agent) (log : List Entry) (fact : String) (inputs : List Input) : Prop :=
+  a.wantsButton fact = false ∧ ∃ turn words text heard id prompt parts,
+    Asked a fact inputs turn words text heard
+      ∧ [.did (.say turn words), .took heard, asRead id prompt text parts, .took (.read id .yes)] <+ log
+      ∧ parts ≠ [] ∧ ∀ part ∈ parts, Replied log turn words part
+
+/-- They said yes to exactly this. -/
 def Agreed (a : Agent) (log : List Entry) (fact : String) (inputs : List Input) : Prop :=
-  ∃ turn text asked, Asked a fact inputs turn text asked ∧
-    (asked ++ [.took (.pressed true turn)] <+ log
-      ∨ a.wantsButton fact = false ∧ ∃ id prompt reply,
-          asked ++ [.did (.think id prompt (some { question := text, reply := reply })),
-            .took (.read id .yes)] <+ log)
+  Pressed a log fact inputs ∨ ReadAsYes a log fact inputs
 
 /-- Where a verified value comes from. Never from a model. -/
 inductive Vouched (a : Agent) (log : List Entry) (fact : String) (value : Value) : Prop
@@ -45,8 +62,8 @@ inductive Vouched (a : Agent) (log : List Entry) (fact : String) (value : Value)
   | told (f : Fact) (line : Line) (id : Nat) (inputs : List Input) (find : a.find fact = some f)
       (how : f.how = .say line)
       (heard : [.did (.say id (fill line inputs)), .took (.heard id)] <+ log)
-  /-- They said yes to it. -/
-  | agreed (inputs : List Input) (yes : Agreed a log fact inputs)
+  /-- They pressed the button for it. A yes that a model read is not enough. -/
+  | pressed (inputs : List Input) (yes : Pressed a log fact inputs)
 
 /-- An entry of the notebook has the evidence it needs. -/
 structure Backed (a : Agent) (log : List Entry) (k : Known) : Prop where
@@ -61,13 +78,22 @@ structure Backed (a : Agent) (log : List Entry) (k : Known) : Prop where
 section
 variable {a : Agent} {log more : List Entry}
 
+theorem Pressed.mono {fact : String} {inputs : List Input} (h : Pressed a log fact inputs)
+    (sub : log <+ more) : Pressed a more fact inputs := by
+  obtain ⟨turn, words, text, heard, put, h⟩ := h
+  exact ⟨turn, words, text, heard, put, h.trans sub⟩
+
+theorem Replied.mono {turn : Nat} {words part : String} (h : Replied log turn words part)
+    (sub : log <+ more) : Replied more turn words part := by
+  obtain ⟨plain, seen, real, h⟩ := h
+  exact ⟨plain, seen, real, h.trans sub⟩
+
 theorem Agreed.mono {fact : String} {inputs : List Input} (h : Agreed a log fact inputs)
     (sub : log <+ more) : Agreed a more fact inputs := by
-  obtain ⟨turn, text, asked, put, h⟩ := h
-  refine ⟨turn, text, asked, put, ?_⟩
-  rcases h with h | ⟨spoken, id, prompt, reply, h⟩
-  · exact .inl (h.trans sub)
-  · exact .inr ⟨spoken, id, prompt, reply, h.trans sub⟩
+  rcases h with h | ⟨spoken, turn, words, text, heard, id, prompt, parts, put, h, some_, said⟩
+  · exact .inl (h.mono sub)
+  · exact .inr ⟨spoken, turn, words, text, heard, id, prompt, parts, put, h.trans sub, some_,
+      fun part hp => (said part hp).mono sub⟩
 
 theorem Vouched.mono {fact : String} {value : Value} (h : Vouched a log fact value)
     (sub : log <+ more) : Vouched a more fact value := by
@@ -75,7 +101,7 @@ theorem Vouched.mono {fact : String} {value : Value} (h : Vouched a log fact val
   | given h => exact .given (sub.subset h)
   | found id inputs h => exact .found id inputs (h.trans sub)
   | told f line id inputs find how h => exact .told f line id inputs find how (h.trans sub)
-  | agreed inputs h => exact .agreed inputs (h.mono sub)
+  | pressed inputs h => exact .pressed inputs (h.mono sub)
 
 theorem Backed.mono {k : Known} (h : Backed a log k) (sub : log <+ more) : Backed a more k where
   sure v := (h.sure v).mono sub
@@ -140,12 +166,13 @@ theorem Checked.supplied (ok : Checked a) {f : Fact} {list : String} (h : f ∈ 
   cases found : a.find list with
   | none =>
     unfold needProblems at needs
-    have := List.flatMap_eq_nil_iff.mp needs [{ fact := list }] (by simp [Fact.allNeeds, how])
+    have := List.flatMap_eq_nil_iff.mp needs [[{ fact := list }]] (by simp [Fact.allNeeds, how])
     simp [found] at this
   | some g =>
     refine ⟨g, rfl, ?_⟩
     unfold howProblems at shape
-    simp only [how, found] at shape
+    simp only [how, found, List.append_eq_nil_iff] at shape
+    have shape := shape.2
     unfold Fact.open Fact.confirms
     split at shape <;> simp_all
 
@@ -172,7 +199,7 @@ structure Handed (a : Agent) (before : List Entry) (fact : String) (inputs : Lis
   met : ∃ f, a.find fact = some f ∧ f.metBy inputs = true
   /-- Whatever passes for verified is. -/
   sure : ∀ i ∈ inputs, i.trust = .verified → Vouched a before i.fact i.value
-  /-- If there is a yes among it, then all the rest was in the question, with the same values. -/
+  /-- If there is a yes among it, then the yes was about all the rest, with the same values. -/
   yes : a.isAct fact = true → ∀ yes ∈ inputs, a.isConfirm yes.fact = true →
     ∃ covered, Agreed a before yes.fact covered
       ∧ ∀ i ∈ inputs, i.fact = yes.fact
@@ -188,18 +215,35 @@ def Justified (a : Agent) (before : List Entry) : Entry → Prop
   | .did (.run _ fact inputs) => Handed a before fact inputs
   | _ => True
 
+/-- Whatever may answer turn `turn` was really said, and after we had begun to say `words` in it. -/
+def Answers (log : List Entry) (talk : List Turn) (turn : Nat) (words : String) : Prop :=
+  ∀ u ∈ talk, u.answers turn = true → Replied log turn words u.text
+
+/-- Words of `name` that are on their way are just its line, filled in. -/
+def Spoken (a : Agent) (log : List Entry) (talk : List Turn) (t : Turn) (name : String) : Prop :=
+  ∃ f line, a.find name = some f ∧ f.spoken = some line ∧ t.core = fill (gist line) t.inputs
+    ∧ t.text = fill line t.inputs ∧ .did (.say t.id t.text) ∈ log ∧ Answers log talk t.id t.text
+
+/-- A question that is open has been put and heard. -/
+def Open (a : Agent) (log : List Entry) (talk : List Turn) (q : Question) : Prop :=
+  ∃ words heard, Asked a q.fact q.inputs q.turn words q.text heard
+    ∧ [.did (.say q.turn words), .took heard] <+ log ∧ Answers log talk q.turn words
+
+/-- What is being read is the question and their reply. The last of it may still be a guess. -/
+def BeingRead (a : Agent) (log : List Entry) (t : Thought) (q : Question) : Prop :=
+  a.wantsButton q.fact = false
+    ∧ ∃ words heard prompt parts, Asked a q.fact q.inputs q.turn words q.text heard
+      ∧ [.did (.say q.turn words), .took heard, asRead t.id prompt q.text parts] <+ log
+      ∧ (t.reading = some .yes → [.did (.say q.turn words), .took heard,
+          asRead t.id prompt q.text parts, .took (.read t.id .yes)] <+ log)
+      ∧ parts ≠ []
+      ∧ ∀ part ∈ parts, Replied log q.turn words part ∨ (t.guess.isSome = true ∧ part = t.draft)
+
 structure Holds (a : Agent) (log : List Entry) (s : State) : Prop where
-  talk : ∀ t ∈ s.talk, t.hearing = .saying → ∀ name, t.line = some name → ∃ f line,
-    a.find name = some f ∧ f.spoken = some line ∧ t.core = fill (gist line) t.inputs
-      ∧ t.text = fill line t.inputs ∧ .did (.say t.id t.text) ∈ log
-  question : ∀ q, s.question = some q →
-    ∃ asked, Asked a q.fact q.inputs q.turn q.text asked ∧ asked <+ log
-  thought : ∀ t q, s.thought = some t → t.question = some q → a.wantsButton q.fact = false
-    ∧ ∃ asked prompt reply, Asked a q.fact q.inputs q.turn q.text asked
-      ∧ asked ++ [.did (.think t.id prompt (some { question := q.text, reply := reply }))] <+ log
-      ∧ (t.reading = some .yes →
-          asked ++ [.did (.think t.id prompt (some { question := q.text, reply := reply })),
-            .took (.read t.id .yes)] <+ log)
+  talk : ∀ t ∈ s.talk, t.hearing = .saying → ∀ name, t.line = some name → Spoken a log s.talk t name
+  theirs : ∀ t ∈ s.talk, t.who = .person → t.hearing = .heard ∧ t.id < s.nextId
+  question : ∀ q, s.question = some q → Open a log s.talk q
+  thought : ∀ t q, s.thought = some t → t.question = some q → BeingRead a log t q
   known : ∀ k ∈ s.known, Backed a log k
   runs : ∀ r ∈ s.runs, .did (.run r.id r.fact r.inputs) ∈ log
   failures : ∀ x ∈ s.failures, ∃ inputs, .did (.run x.id x.fact inputs) ∈ log
@@ -211,6 +255,30 @@ structure Holds (a : Agent) (log : List Entry) (s : State) : Prop where
       ∨ (∃ r ∈ s.runs, r.id = id ∧ r.fact = fact ∧ r.aside = false ∧ r.late = false)
       ∨ (∃ x ∈ s.failures, x.id = id ∧ x.fact = fact ∧ x.broke = true)
   past : Past (Justified a) log
+
+section
+variable {a : Agent} {log more : List Entry} {talk : List Turn}
+
+theorem Answers.mono {turn : Nat} {words : String} (h : Answers log talk turn words)
+    (sub : log <+ more) : Answers more talk turn words :=
+  fun u hu yes => (h u hu yes).mono sub
+
+theorem Spoken.mono {t : Turn} {name : String} (h : Spoken a log talk t name) (sub : log <+ more) :
+    Spoken a more talk t name := by
+  obtain ⟨f, line, find, spoken, core, text, said, after⟩ := h
+  exact ⟨f, line, find, spoken, core, text, sub.subset said, after.mono sub⟩
+
+theorem Open.mono {q : Question} (h : Open a log talk q) (sub : log <+ more) : Open a more talk q := by
+  obtain ⟨words, heard, put, h, after⟩ := h
+  exact ⟨words, heard, put, h.trans sub, after.mono sub⟩
+
+theorem BeingRead.mono {t : Thought} {q : Question} (h : BeingRead a log t q) (sub : log <+ more) :
+    BeingRead a more t q := by
+  obtain ⟨spoken, words, heard, prompt, parts, put, thinks, yes, some_, said⟩ := h
+  exact ⟨spoken, words, heard, prompt, parts, put, thinks.trans sub, fun r => (yes r).trans sub,
+    some_, fun part hp => (said part hp).imp (fun r => r.mono sub) id⟩
+
+end
 
 /-- The log as it stands in the middle of a step. -/
 def during (before : List Entry) (e : Event) (s : State) : List Entry :=
@@ -238,17 +306,11 @@ theorem Holds.did {log : List Entry} {s : State} (h : Holds a log s) (x : Entry)
     · exact absurd (List.mem_singleton.mp hx).symm (other _ _ _)
   constructor
   case talk =>
-    intro t ht saying name line
-    obtain ⟨f, l, find, spoken, core, text, said⟩ := h.talk t ht saying name line
-    exact ⟨f, l, find, spoken, core, text, sub.subset said⟩
+    exact fun t ht saying name line => (h.talk t ht saying name line).mono sub
+  case theirs => exact h.theirs
   case question =>
-    intro q hq
-    obtain ⟨asked, put, h⟩ := h.question q hq
-    exact ⟨asked, put, h.trans sub⟩
-  case thought =>
-    intro t q ht hq
-    obtain ⟨spoken, asked, prompt, reply, put, thinks, yes⟩ := h.thought t q ht hq
-    exact ⟨spoken, asked, prompt, reply, put, thinks.trans sub, fun r => (yes r).trans sub⟩
+    exact fun q hq => (h.question q hq).mono sub
+  case thought => exact fun t q ht hq => (h.thought t q ht hq).mono sub
   case known => exact fun k hk => (h.known k hk).mono sub
   case runs => exact fun r hr => sub.subset (h.runs r hr)
   case failures =>
@@ -271,11 +333,10 @@ theorem Holds.did {log : List Entry} {s : State} (h : Holds a log s) (x : Entry)
     · exact absurd rfl (other _ _ _)
     · trivial
 
-theorem asked_last {fact : String} {inputs : List Input} {turn : Nat} {text : String}
-    {asked : List Entry} (h : Asked a fact inputs turn text asked) : ∃ front heard,
-      asked = front ++ [.took heard] ∧ (heard = .heard turn ∨ heard = .cut turn text) := by
-  obtain ⟨f, line, button, heard, _, _, rfl, how⟩ := h
-  refine ⟨[_], heard, rfl, ?_⟩
+theorem Asked.heard {fact : String} {inputs : List Input} {turn : Nat} {words text : String}
+    {heard : Event} (h : Asked a fact inputs turn words text heard) :
+    heard = .heard turn ∨ heard = .cut turn text := by
+  obtain ⟨f, line, button, _, _, _, how⟩ := h
   rcases how with ⟨h, _⟩ | ⟨h, _⟩
   · exact .inl h
   · exact .inr h

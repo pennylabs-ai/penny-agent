@@ -17,24 +17,22 @@ theorem isConfirm_of {name : String} {f : Fact} (find : a.find name = some f) :
     a.isConfirm name = f.confirms := by simp [Agent.isConfirm, find]
 
 /-- Nothing that the log has to back up was added. -/
-theorem Holds.less {log : List Entry} {s t : State} (h : Holds a log s)
-    (talk : ∀ x ∈ t.talk, x.hearing = .saying → x.line = none ∨ x ∈ s.talk)
-    (question : ∀ q, t.question = some q → ∃ p, s.question = some p ∧ q.like p)
+theorem Holds.less {log : List Entry} {s t : State} (h : Holds a log s) (talk : t.talk = s.talk)
+    (question : ∀ q, t.question = some q → s.question = some q)
     (thought : ∀ x q, t.thought = some x → x.question = some q →
-      ∃ y, s.thought = some y ∧ y.question = some q ∧ x.id = y.id ∧ x.reading = y.reading)
+      ∃ y, s.thought = some y ∧ y.question = some q ∧ x.id = y.id ∧ x.reading = y.reading
+        ∧ x.guess = y.guess ∧ x.draft = y.draft)
     (known : ∀ k ∈ t.known, k ∈ s.known) (runs : t.runs = s.runs) (failures : t.failures = s.failures)
     (nextId : s.nextId ≤ t.nextId) : Holds a log t where
-  talk x hx saying name line := by
-    rcases talk x hx saying with none | hx
-    · rw [none] at line; cases line
-    · exact h.talk x hx saying name line
-  question q hq := by
-    obtain ⟨p, hp, like⟩ := question q hq
-    obtain ⟨asked, put, sub⟩ := h.question p hp
-    exact ⟨asked, by rw [like.turn, like.text, like.fact, like.inputs]; exact put, sub⟩
+  talk := by rw [talk]; exact h.talk
+  theirs x hx who := by
+    rw [talk] at hx
+    exact ⟨(h.theirs x hx who).1, Nat.lt_of_lt_of_le (h.theirs x hx who).2 nextId⟩
+  question q hq := by rw [talk]; exact h.question q (question q hq)
   thought x q hx hq := by
-    obtain ⟨y, hy, hq, id, reading⟩ := thought x q hx hq
-    rw [id, reading]
+    obtain ⟨y, hy, hq, id, reading, guess, draft⟩ := thought x q hx hq
+    unfold BeingRead
+    rw [id, reading, guess, draft]
     exact h.thought y q hy hq
   known k hk := h.known k (known k hk)
   runs := by rw [runs]; exact h.runs
@@ -46,15 +44,15 @@ theorem Holds.less {log : List Entry} {s t : State} (h : Holds a log s)
 
 theorem Holds.same {log : List Entry} {s t : State} (h : Holds a log s) (same : Same s t) :
     Holds a log t :=
-  h.less (by rw [same.talk]; exact fun x hx _ => .inr hx)
-    (by rw [same.question]; exact fun q hq => ⟨q, hq, {}⟩)
-    (by rw [same.thought]; exact fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩)
+  h.less same.talk (by rw [same.question]; exact fun _ hq => hq)
+    (by rw [same.thought]; exact fun x q hx hq => ⟨x, hx, hq, rfl, rfl, rfl, rfl⟩)
     (by rw [same.known]; exact fun k hk => hk) same.runs same.failures
     (Nat.le_of_eq same.nextId.symm)
 
 theorem Holds.outs {log : List Entry} {s : State} (h : Holds a log s) (out : List Effect) :
     Holds a log { s with out := out } where
   talk := h.talk
+  theirs := h.theirs
   question := h.question
   thought := h.thought
   known := h.known
@@ -68,6 +66,7 @@ theorem Holds.outs {log : List Entry} {s : State} (h : Holds a log s) (out : Lis
 theorem Holds.learn {log : List Entry} {s : State} (h : Holds a log s) {k : Known}
     (backed : Backed a log k) : Holds a log { s with known := learn s.known k } where
   talk := h.talk
+  theirs := h.theirs
   question := h.question
   thought := h.thought
   known x hx := by
@@ -132,7 +131,7 @@ theorem origin_backed (ok : Checked a) {s : State} {k : Known} (h : Holds a (dur
   | told t mem saying line first event f words found how inputs trust =>
     subst event
     refine ⟨fun _ => ?_, fun confirm => ?_, fun g list find' pick => ?_, fun _ _ _ _ => trust⟩
-    · obtain ⟨g, l, find, spoken, _, text, said⟩ := h.talk t mem saying _ line
+    · obtain ⟨g, l, find, spoken, _, text, said, _⟩ := h.talk t mem saying _ line
       rw [found] at find; cases find
       have : l = words := by simpa [Fact.spoken, how] using spoken.symm
       subst this
@@ -152,14 +151,14 @@ theorem origin_backed (ok : Checked a) {s : State} {k : Known} (h : Holds a (dur
     · rw [found] at find'; cases find'
       rw [how] at pick; cases pick
 
-/-- A yes has the evidence it needs. -/
-theorem granted_backed {log : List Entry} {s : State} {q : Question} {k : Known}
-    (_ : Holds a log s) (yes : Agreed a log q.fact q.inputs)
-    (put : ∃ asked, Asked a q.fact q.inputs q.turn q.text asked) (fact : k.fact = q.fact)
+/-- A yes has the evidence it needs. It only passes for verified if it came from a button. -/
+theorem granted_backed {log : List Entry} {q : Question} {k : Known} {words : String} {heard : Event}
+    (yes : Agreed a log q.fact q.inputs) (sure : k.trust = .verified → Pressed a log q.fact q.inputs)
+    (put : Asked a q.fact q.inputs q.turn words q.text heard) (fact : k.fact = q.fact)
     (inputs : k.inputs = q.inputs) (soft : k.firm = false) : Backed a log k := by
-  obtain ⟨_, f, line, button, _, find, how, _⟩ := put
+  obtain ⟨f, line, button, find, how, _⟩ := put
   rw [← fact] at find
-  refine ⟨fun _ => .agreed q.inputs (by rw [fact]; exact yes),
+  refine ⟨fun verified => .pressed q.inputs (by rw [fact]; exact sure verified),
     fun _ => ⟨soft, by rw [fact, inputs]; exact yes⟩, fun g list find' pick => ?_,
     fun g find' _ plain => ?_⟩
   · rw [find] at find'; cases find'
@@ -248,18 +247,10 @@ theorem launch_holds {s : State} {f : Fact} {r : Run} {known : List Known}
     have := h.fresh _ _ _ hx
     omega
   constructor
-  case talk =>
-    intro t ht saying name line
-    obtain ⟨g, l, found, spoken, core, text, said⟩ := h.talk t ht saying name line
-    exact ⟨g, l, found, spoken, core, text, more.subset said⟩
-  case question =>
-    intro q hq
-    obtain ⟨asked, put, h⟩ := h.question q hq
-    exact ⟨asked, put, h.trans more⟩
-  case thought =>
-    intro t q ht hq
-    obtain ⟨spoken, asked, prompt, reply, put, thinks, yes⟩ := h.thought t q ht hq
-    exact ⟨spoken, asked, prompt, reply, put, thinks.trans more, fun r => (yes r).trans more⟩
+  case talk => exact fun t ht saying name line => (h.talk t ht saying name line).mono more
+  case theirs => exact fun t ht who => (h.theirs t ht who).imp_right Nat.lt_succ_of_lt
+  case question => exact fun q hq => (h.question q hq).mono more
+  case thought => exact fun t q ht hq => (h.thought t q ht hq).mono more
   case known => exact fun k hk => (h.known k (sub k hk)).mono more
   case runs =>
     intro x hx
@@ -316,28 +307,94 @@ theorem change_holds (ok : Checked a) {n : Nat} {s t : State}
   | signal _ x minor =>
     exact (grown x (by rintro _ _ _ rfl; cases minor)).outs _
   | number _ n more =>
-    exact h.less (fun _ hx _ => .inr hx) (fun q hq => ⟨q, hq, {}⟩)
-      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => hk) rfl rfl more
+    exact h.less rfl (fun _ hq => hq)
+      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl, rfl, rfl⟩) (fun _ hk => hk) rfl rfl more
   | person _ b first last =>
-    exact h.less (fun _ hx _ => .inr hx) (fun q hq => ⟨q, hq, {}⟩)
-      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
-  | say _ x silent exact_ =>
+    exact h.less rfl (fun _ hq => hq)
+      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
+  | say _ x silent ours id exact_ =>
     have g := grown (.say x.id x.text) (by simp)
+    -- It is ours, so it answers nothing.
+    have wide : ∀ {turn : Nat} {words : String}, Answers (during before e
+          { s with out := s.out ++ [.say x.id x.text] }) s.talk turn words →
+        Answers (during before e { s with out := s.out ++ [.say x.id x.text] }) (s.talk ++ [x]) turn
+          words := by
+      intro turn words after u hu yes
+      rcases List.mem_append.mp hu with hu | hu
+      · exact after u hu yes
+      · rw [List.mem_singleton.mp hu] at yes
+        simp [Turn.answers, ours] at yes
     exact {
       talk := by
         intro y hy saying name line
         rcases List.mem_append.mp hy with hy | hy
-        · exact g.talk y hy saying name line
+        · obtain ⟨f, l, find, spoken, core, text, said, after⟩ := g.talk y hy saying name line
+          exact ⟨f, l, find, spoken, core, text, said, wide after⟩
         · rw [List.mem_singleton.mp hy] at line ⊢
           obtain ⟨f, l, find, spoken, text, core⟩ := exact_ name line
-          exact ⟨f, l, find, spoken, core, text, by simp [during]⟩
-      question := g.question, thought := g.thought, known := g.known, runs := g.runs
+          refine ⟨f, l, find, spoken, core, text, by simp [during], wide ?_⟩
+          -- Whatever they have said so far came before it.
+          intro u hu yes
+          simp only [Turn.answers, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at yes
+          have := (h.theirs u hu yes.1.1.1).2
+          omega
+      theirs := by
+        intro y hy who
+        rcases List.mem_append.mp hy with hy | hy
+        · exact h.theirs y hy who
+        · rw [List.mem_singleton.mp hy, ours] at who; cases who
+      question := by
+        intro q hq
+        obtain ⟨words, heard, put, sub, after⟩ := g.question q hq
+        exact ⟨words, heard, put, sub, wide after⟩
+      thought := g.thought, known := g.known, runs := g.runs
       failures := g.failures, fresh := g.fresh, single := g.single, started := g.started
       past := g.past }
   | voice _ id text silent => exact (grown (.say id text) (by simp)).outs _
-  | talk _ ts old =>
-    exact h.less old (fun q hq => ⟨q, hq, {}⟩)
-      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
+  | talk _ ts old theirs =>
+    -- What is new among the person's words has just come in.
+    have theirs : ∀ u ∈ ts, u.who = .person → u ∈ s.talk ∨ (u.hearing = .heard ∧ u.id < s.nextId
+        ∧ (u.plain.isEmpty = false → s.out = [] ∧ e = .said u.text u.plain u.seen)) := by
+      intro u hu who
+      rcases theirs u hu who with old | ⟨x, hx, who, saying⟩ | new
+      · exact .inl old
+      · rw [(h.theirs x hx who).1] at saying; cases saying
+      · exact .inr new
+    have wide : ∀ {turn : Nat} {words : String}, Answers (during before e s) s.talk turn words →
+        (s.out = [] → .did (.say turn words) ∈ before) →
+        Answers (during before e s) ts turn words := by
+      intro turn words after early u hu yes
+      have yes' := yes
+      simp only [Turn.answers, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at yes'
+      rcases theirs u hu yes'.1.1.1 with old | ⟨_, _, new⟩
+      · exact after u old yes
+      · obtain ⟨first, event⟩ := new yes'.1.1.2
+        refine ⟨u.plain, u.seen, yes'.1.1.2, ?_⟩
+        rw [during_first first, event]
+        exact (List.singleton_sublist.mpr (early first)).append (List.Sublist.refl _)
+    exact {
+      talk := by
+        intro y hy saying name line
+        rcases old y hy saying with none | hy
+        · rw [none] at line; cases line
+        · obtain ⟨f, l, find, spoken, core, text, said, after⟩ := h.talk y hy saying name line
+          refine ⟨f, l, find, spoken, core, text, said, wide after fun first => ?_⟩
+          rw [during_first first] at said
+          simpa using said
+      theirs := by
+        intro u hu who
+        rcases theirs u hu who with old | ⟨hearing, id, _⟩
+        · exact h.theirs u old who
+        · exact ⟨hearing, id⟩
+      question := by
+        intro q hq
+        obtain ⟨words, heard, put, sub, after⟩ := h.question q hq
+        refine ⟨words, heard, put, sub, wide after fun first => ?_⟩
+        rw [during_first first] at sub
+        have := sub.subset (a := .did (.say q.turn words)) (by simp)
+        simpa using this
+      thought := h.thought, known := h.known, runs := h.runs, failures := h.failures
+      fresh := h.fresh, single := h.single, started := h.started, past := h.past }
   | launch _ f r known find id name new met real acts looks =>
     have g := launch_handed ok h find met real fun act => ⟨(acts act).2.1, (acts act).2.2.2⟩
     exact launch_holds h g find id name new (fun act => (acts act).1) fun k hk => by
@@ -359,8 +416,8 @@ theorem change_holds (ok : Checked a) {n : Nat} {s t : State}
       · rw [← id, ← fact]; exact h.failures y hy
       · rw [← id, ← fact]; exact ⟨_, h.runs r hr⟩
     exact {
-      talk := h.talk, question := h.question, thought := h.thought, known := h.known
-      fresh := h.fresh, single := h.single, past := h.past
+      talk := h.talk, theirs := h.theirs, question := h.question, thought := h.thought
+      known := h.known, fresh := h.fresh, single := h.single, past := h.past
       runs := by
         intro r hr
         obtain ⟨x, hx, id, fact, inputs⟩ := old r hr
@@ -384,96 +441,131 @@ theorem change_holds (ok : Checked a) {n : Nat} {s t : State}
           · exact .inl (answered mem clear) }
   | learn _ k origin => exact h.learn (origin_backed ok h origin)
   | forget _ keep =>
-    exact h.less (fun _ hx _ => .inr hx) (fun q hq => ⟨q, hq, {}⟩)
-      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => (List.mem_filter.mp hk).1) rfl rfl
+    exact h.less rfl (fun _ hq => hq)
+      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl, rfl, rfl⟩) (fun _ hk => (List.mem_filter.mp hk).1) rfl rfl
       (Nat.le_refl _)
+  | retire _ facts =>
+    exact {
+      talk := h.talk, theirs := h.theirs, question := h.question, thought := h.thought
+      runs := h.runs, failures := h.failures, fresh := h.fresh, single := h.single
+      started := h.started, past := h.past
+      known := by
+        intro k hk
+        obtain ⟨x, hx, fact, value, trust, inputs, firm⟩ := retire_mem hk
+        have := h.known x hx
+        exact ⟨by rw [← trust, ← fact, ← value]; exact this.sure,
+          by rw [← fact, ← firm, ← inputs]; exact this.yes,
+          by rw [← fact, ← value]; exact this.pick, by rw [← fact, ← trust]; exact this.closed⟩ }
   | think _ x prompt exchange unread question =>
     have g := grown (.think x.id prompt exchange) (by simp)
     exact {
-      talk := g.talk, question := g.question, known := g.known, runs := g.runs
+      talk := g.talk, theirs := g.theirs, question := g.question, known := g.known, runs := g.runs
       failures := g.failures, fresh := g.fresh, single := g.single, started := g.started
       past := g.past
       thought := by
         intro y q hy hq
         cases hy
-        obtain ⟨spoken, p, reply, here, like, rfl⟩ := question q hq
-        obtain ⟨asked, put, sub⟩ := h.question p here
-        refine ⟨spoken, asked, prompt, reply, ?_, ?_, by simp [unread]⟩
-        · rw [like.turn, like.text, like.fact, like.inputs]; exact put
-        · unfold during
-          dsimp only
-          rw [during_did]
-          exact sub.append (List.Sublist.refl _) }
+        obtain ⟨spoken, here, parts, some_, rfl, from_⟩ := question q hq
+        obtain ⟨words, heard, put, sub, after⟩ := h.question q here
+        have more : during before e { s with thought := some x, out := s.out ++
+              [.think x.id prompt (some { question := q.text, reply := " ".intercalate parts })] }
+            = during before e s ++ [asRead x.id prompt q.text parts] := during_did _ _ _ _
+        refine ⟨spoken, words, heard, prompt, parts, put, ?_, by simp [unread], some_, ?_⟩
+        · rw [more]; exact sub.append (List.Sublist.refl _)
+        · intro part hp
+          rcases from_ part hp with ⟨u, hu, yes, rfl⟩ | guessed
+          · rw [more]
+            exact .inl ((after u hu yes).mono (List.sublist_append_left _ _))
+          · exact .inr guessed }
   | unthink _ =>
-    exact h.less (fun _ hx _ => .inr hx) (fun q hq => ⟨q, hq, {}⟩)
+    exact h.less rfl (fun _ hq => hq)
       (by simp) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
-  | mind _ x y thought id question reading =>
-    refine h.less (fun _ hx _ => .inr hx) (fun q hq => ⟨q, hq, {}⟩) ?_ (fun _ hk => hk) rfl rfl
-      (Nat.le_refl _)
-    intro z q hz hq
-    cases hz
-    rcases question with same | none
-    · exact ⟨x, thought, by rw [← same]; exact hq, id, reading⟩
-    · rw [none] at hq; cases hq
+  | mind _ x y thought id question reading guess =>
+    have old : ∀ q, y.question = some q → BeingRead a (during before e s) x q := by
+      intro q hq
+      rcases question with same | none
+      · exact h.thought x q thought (by rw [← same]; exact hq)
+      · rw [none] at hq; cases hq
+    exact {
+      talk := h.talk, theirs := h.theirs, question := h.question, known := h.known, runs := h.runs
+      failures := h.failures, fresh := h.fresh, single := h.single, started := h.started
+      past := h.past
+      thought := by
+        intro z q hz hq
+        cases hz
+        obtain ⟨spoken, words, heard, prompt, parts, put, thinks, yes, some_, said⟩ := old q hq
+        refine ⟨spoken, words, heard, prompt, parts, put, by rw [id]; exact thinks,
+          by rw [id, reading]; exact yes, some_, fun part hp => ?_⟩
+        rcases said part hp with said | ⟨guessed, rfl⟩
+        · exact .inl said
+        rcases guess with ⟨same, draft⟩ | ⟨none, said⟩
+        · exact .inr ⟨by rw [same]; exact guessed, draft.symm⟩
+        -- They have now said what was only a guess.
+        obtain ⟨plain, seen, real, event⟩ := said (by rw [hq]; rfl)
+        refine .inl ⟨plain, seen, real, ?_⟩
+        have other : heard ≠ e := by
+          rw [event]; rcases put.heard with rfl | rfl <;> simp
+        have early : [.did (.say q.turn words)] ++ [.took heard] <+ before :=
+          sublist_early other (.trans (List.sublist_append_left _ [asRead x.id prompt q.text parts])
+            thinks)
+        unfold during
+        rw [← event]
+        exact ((List.sublist_append_left _ _).trans early).append
+          (List.singleton_sublist.mpr (by simp)) }
   | read _ x reading thought first event unread =>
     subst event
     exact {
-      talk := h.talk, question := h.question, known := h.known, runs := h.runs
+      talk := h.talk, theirs := h.theirs, question := h.question, known := h.known, runs := h.runs
       failures := h.failures, fresh := h.fresh, single := h.single, started := h.started
       past := h.past
       thought := by
         intro y q hy hq
         cases hy
-        obtain ⟨spoken, asked, prompt, reply, put, thinks, _⟩ := h.thought x q thought hq
-        refine ⟨spoken, asked, prompt, reply, put, thinks, fun yes => ?_⟩
+        obtain ⟨spoken, words, heard, prompt, parts, put, thinks, _, some_, said⟩ :=
+          h.thought x q thought hq
+        refine ⟨spoken, words, heard, prompt, parts, put, thinks, fun yes => ?_, some_, said⟩
         cases yes
-        have := trans (by simp) first thinks
-        rw [List.append_assoc] at this
-        exact this }
+        exact trans (l := [_, _]) (by simp [asRead]) first thinks }
   | put _ x q f line button mem saying first event is found how turn inputs =>
-    obtain ⟨g, l, find, spoken, core, text, said⟩ := h.talk x mem saying _ is
+    obtain ⟨g, l, find, spoken, core, text, said, after⟩ := h.talk x mem saying _ is
     rw [found] at find; cases find
     have : l = line := by simpa [Fact.spoken, how] using spoken.symm
     subst this
     exact {
-      talk := h.talk, thought := h.thought, known := h.known, runs := h.runs
+      talk := h.talk, theirs := h.theirs, thought := h.thought, known := h.known, runs := h.runs
       failures := h.failures, fresh := h.fresh, single := h.single, started := h.started
       past := h.past
       question := by
         intro p hp
         cases hp
-        refine ⟨_, ⟨f, l, button, e, found, how, rfl, ?_⟩, ?_⟩
+        refine ⟨x.text, e, ⟨f, l, button, found, how, by rw [inputs]; exact text, ?_⟩, ?_,
+          by rw [turn]; exact after⟩
         · rw [turn, inputs]
           rcases event with ⟨he, same⟩ | ⟨he, through⟩
-          · exact .inl ⟨he, same.trans text⟩
+          · exact .inl ⟨he, same⟩
           · exact .inr ⟨he, by rw [← core]; exact through⟩
-        · rw [turn, inputs, ← text]
+        · rw [turn]
           exact trans (l := []) (by simp) first (List.singleton_sublist.mpr said) }
-  | replied _ p q question like =>
-    refine h.less (fun _ hx _ => .inr hx) ?_ (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩)
-      (fun _ hk => hk) rfl rfl (Nat.le_refl _)
-    intro x hx
-    cases hx
-    exact ⟨p, question, like⟩
   | unask _ =>
-    exact h.less (fun _ hx _ => .inr hx) (by simp)
-      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
+    exact h.less rfl (by simp)
+      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
   | pressed _ q k question event fact inputs trust soft =>
     subst event
-    obtain ⟨asked, put, sub⟩ := h.question q question
-    have yes : Agreed a (during before (.pressed true q.turn) s) q.fact q.inputs := by
-      refine ⟨q.turn, q.text, asked, put, .inl ?_⟩
-      obtain ⟨front, heard, rfl, how⟩ := asked_last put
-      have other : heard ≠ .pressed true q.turn := by rcases how with rfl | rfl <;> simp
-      have := sublist_early other sub
-      exact this.append (List.singleton_sublist.mpr (by simp))
-    exact (h.learn (granted_backed h yes ⟨asked, put⟩ fact inputs soft)).less (fun _ hx _ => .inr hx) (by simp)
-      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
-  | agreed _ x q k thought question yes fact inputs trust soft =>
-    obtain ⟨spoken, asked, prompt, reply, put, _, sub⟩ := h.thought x q thought question
+    obtain ⟨words, heard, put, sub, _⟩ := h.question q question
+    have yes : Pressed a (during before (.pressed true q.turn) s) q.fact q.inputs := by
+      refine ⟨q.turn, words, q.text, heard, put, ?_⟩
+      have other : heard ≠ .pressed true q.turn := by rcases put.heard with rfl | rfl <;> simp
+      have early : [.did (.say q.turn words)] ++ [.took heard] <+ before := sublist_early other sub
+      exact early.append (List.singleton_sublist.mpr (by simp))
+    exact (h.learn (granted_backed (.inl yes) (fun _ => yes) put fact inputs soft)).less rfl (by simp)
+      (fun x q hx hq => ⟨x, hx, hq, rfl, rfl, rfl, rfl⟩) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
+  | agreed _ x q k thought question yes sure fact inputs trust soft =>
+    obtain ⟨spoken, words, heard, prompt, parts, put, _, sub, some_, said⟩ :=
+      h.thought x q thought question
     have yes : Agreed a (during before e s) q.fact q.inputs :=
-      ⟨q.turn, q.text, asked, put, .inr ⟨spoken, x.id, prompt, reply, sub yes⟩⟩
-    exact (h.learn (granted_backed h yes ⟨asked, put⟩ fact inputs soft)).less (fun _ hx _ => .inr hx) (by simp)
+      .inr ⟨spoken, q.turn, words, q.text, heard, x.id, prompt, parts, put, sub yes, some_,
+        fun part hp => (said part hp).resolve_right (by simp [sure])⟩
+    exact (h.learn (granted_backed yes (by simp [trust]) put fact inputs soft)).less rfl (by simp)
       (by intro y p hy hp; cases hy; cases hp) (fun _ hk => hk) rfl rfl (Nat.le_refl _)
 
 end Penny

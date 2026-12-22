@@ -72,6 +72,8 @@ export function makeNeed(init: Init<Need, "trust" | "test">): Need {
   return withDefaults<Need, "trust" | "test">({ trust: "heard", test: { kind: "holds" } }, init);
 }
 
+/** These needs together are one way to meet a group. */ export type Way = readonly Need[];
+
 export type Piece =
   | { readonly kind: "words"; readonly text: string }
   /**
@@ -142,8 +144,8 @@ export interface Fact {
   /** What the fact is, in a few words, for the model. */
   readonly about: string;
   readonly how: How;
-  /** Every group must hold; a group holds when any one of its needs does. */
-  readonly needs: readonly (readonly Need[])[];
+  /** Every group must hold; a group holds when any one of its ways does as a whole. */
+  readonly needs: readonly (readonly Way[])[];
   /** How long it stays true once learned. */
   readonly lasts: Time | null;
   /** Never show the value to the model or say it, only that it is known. */
@@ -254,11 +256,17 @@ export interface Known {
    * else.
    */
   readonly firm: boolean;
+  /** Work that changed something has put it out of date. It no longer counts. */
+  readonly spent: boolean;
 }
 
 /** Builds Known, filling in the defaults of the core. */
-export function makeKnown(init: Init<Known, "inputs" | "firm">): Known {
-  return withDefaults<Known, "inputs" | "firm">({ inputs: [], firm: false }, init);
+export function makeKnown(init: Init<Known, "inputs" | "firm" | "spent">): Known {
+  return withDefaults<Known, "inputs" | "firm" | "spent">({
+    inputs: [],
+    firm: false,
+    spent: false
+  }, init);
 }
 
 /** Application code that is running. */
@@ -369,13 +377,6 @@ export interface Question {
   readonly text: string;
   readonly fact: string;
   readonly inputs: readonly Input[];
-  /** They have said something since. Whether that was a yes is for a model to read. */
-  readonly replied: boolean;
-}
-
-/** Builds Question, filling in the defaults of the core. */
-export function makeQuestion(init: Init<Question, "replied">): Question {
-  return withDefaults<Question, "replied">({ replied: false }, init);
 }
 
 /** Something the model noted down. */
@@ -766,12 +767,26 @@ export function agentFind(a: Agent, name: string): Fact | null {
 }
 
 /** What the fact needs, counting the list that a `pick` picks from. */
-export function factAllNeeds(f: Fact): readonly (readonly Need[])[] {
+export function factAllNeeds(f: Fact): readonly (readonly Way[])[] {
   if (f.how.kind === "pick") {
     const list = f.how.list;
-    return [[{ fact: list, trust: "heard", test: { kind: "holds" } }], ...f.needs];
+    return [[[{ fact: list, trust: "heard", test: { kind: "holds" } }]], ...f.needs];
   }
   return f.needs;
+}
+
+/** The names of everything that it needs or may need. */
+export function factNeeded(f: Fact): readonly string[] {
+  return factAllNeeds(f).flatMap((group) => group.flatMap((way) => way.map((n) => n.fact)));
+}
+
+/** It is picked from this list. */
+export function factPicksFrom(f: Fact, fact: string): boolean {
+  if (f.how.kind === "pick") {
+    const list = f.how.list;
+    return list === fact;
+  }
+  return false;
 }
 
 /** The application code behind it, if there is any. */
@@ -859,15 +874,25 @@ export function agentIsSecret(a: Agent, fact: string): boolean {
 
 /**
  * Words of theirs that may answer what we said in turn `turn`: they came after it, and had not
- * crossed with it.
+ * crossed with it. A button is not words.
  */
 export function turnAnswers(t: Turn, turn: number): boolean {
-  return t.who === "person" && turn < t.id && turn <= (t.seen ?? turn);
+  return t.who === "person" && !(t.plain === "") && turn < t.id && turn <= (t.seen ?? turn);
+}
+
+/** These are the model's own words, from this call. */
+export function turnIsOf(t: Turn, call: number): boolean {
+  return t.id === call && t.who === "agent" && t.line === null;
 }
 
 /** Nothing that comes of it may be heard or used yet. */
 export function thoughtHeld(t: Thought): boolean {
   return t.guess !== null || t.question !== null && t.reading === null;
+}
+
+/** They have said something since it was put. Whether that was a yes is for a model to read. */
+export function questionReplied(q: Question, s: State): boolean {
+  return s.talk.some((t) => turnAnswers(t, q.turn));
 }
 
 /**
@@ -886,7 +911,8 @@ export function alive(x: number, x2: readonly Known[], x3: string): Known | null
     if (k2 === null) {
       return null;
     }
-    if (k2.inputs.every(
+    if (!k2.spent &&
+    k2.inputs.every(
       (i) => {
         const x6 = alive(fuel, known, i.fact);
         if (x6 !== null) {
@@ -919,6 +945,11 @@ export function forget(known: readonly Known[], facts: readonly string[]): reado
   return known.filter((k) => !facts.includes(k.fact));
 }
 
+/** These facts no longer count, but it is still on record what they belonged to. */
+export function retire(known: readonly Known[], facts: readonly string[]): readonly Known[] {
+  return known.map((k): Known => facts.includes(k.fact) ? { ...k, spent: true } : k);
+}
+
 /** The inputs still have the values they had. */
 export function current(inputs: readonly Input[], known: readonly Known[]): boolean {
   return inputs.every(
@@ -945,9 +976,16 @@ export function undisturbed(inputs: readonly Input[], known: readonly Known[]): 
   );
 }
 
-/** It was known, but something that it belongs to has changed. */
-export function lapsed(known: readonly Known[], fact: string): boolean {
-  return known.some((k) => k.fact === fact) && look(known, fact) === null;
+/**
+ * It was known, but it belongs to something that has changed since, or to work that is done. The
+ * list of a `pick` does not count: when it is looked up again, what they said may still be on it.
+ */
+export function factLapsed(f: Fact, known: readonly Known[]): boolean {
+  const k2 = known.find((k) => k.fact === f.name) ?? null;
+  if (k2 === null) {
+    return false;
+  }
+  return k2.spent || !current(k2.inputs.filter((i) => !factPicksFrom(f, i.fact)), known);
 }
 
 export function needHolds(n: Need, known: readonly Known[]): boolean {
@@ -960,7 +998,9 @@ export function needHolds(n: Need, known: readonly Known[]): boolean {
 
 /** Everything `f` needs is known, trusted enough, and passes its tests. */
 export function factReady(f: Fact, known: readonly Known[]): boolean {
-  return factAllNeeds(f).every((group) => group.some((n) => needHolds(n, known)));
+  return factAllNeeds(
+    f
+  ).every((group) => group.some((way) => way.every((n) => needHolds(n, known))));
 }
 
 /** Every fact once. */
@@ -977,14 +1017,16 @@ export function factGather(f: Fact, known: readonly Known[]): readonly Input[] {
     factAllNeeds(
       f
     ).flatMap(
-      (group): readonly Input[] => filterMap(
-        group,
-        (n): Input | null => needHolds(n, known)
-          ? mapSome(
-            look(known, n.fact),
-            (k): Input => ({ fact: k.fact, value: k.value, trust: k.trust })
-          )
-          : null
+      (group): readonly Input[] => group.flatMap(
+        (way): readonly Input[] => filterMap(
+          way,
+          (n): Input | null => needHolds(n, known)
+            ? mapSome(
+              look(known, n.fact),
+              (k): Input => ({ fact: k.fact, value: k.value, trust: k.trust })
+            )
+            : null
+        )
       )
     )
   );
@@ -1000,7 +1042,9 @@ export function needMetBy(n: Need, inputs: readonly Input[]): boolean {
 
 /** `inputs` alone are enough for everything that `f` needs. */
 export function factMetBy(f: Fact, inputs: readonly Input[]): boolean {
-  return factAllNeeds(f).every((group) => group.some((n) => needMetBy(n, inputs)));
+  return factAllNeeds(
+    f
+  ).every((group) => group.some((way) => way.every((n) => needMetBy(n, inputs))));
 }
 
 /**
@@ -1343,19 +1387,24 @@ export function todo(a: Agent, s: State, x: number, x2: string): readonly Todo[]
     const first = factAllNeeds(
       f
     ).flatMap(
-      (group): readonly Todo[] => group.some((n) => needHolds(n, s.known))
+      (group): readonly Todo[] => group.some((way) => way.every((n) => needHolds(n, s.known)))
         ? []
         : bestWay(
           name2,
           group.map(
-            (n2): readonly Todo[] => {
-              const k = look(s.known, n2.fact);
-              const g = agentFind(a, n2.fact);
-              if (k !== null && g !== null) {
-                return [factUnfit(g, k.value)];
+            (way2): readonly Todo[] => way2.flatMap(
+              (n2): readonly Todo[] => {
+                if (needHolds(n2, s.known)) {
+                  return [];
+                }
+                const k = look(s.known, n2.fact);
+                const g = agentFind(a, n2.fact);
+                if (k !== null && g !== null) {
+                  return [factUnfit(g, k.value)];
+                }
+                return todo(a, s, fuel, n2.fact);
               }
-              return todo(a, s, fuel, n2.fact);
-            }
+            )
           )
         )
     );
@@ -1625,7 +1674,7 @@ export function questionLines(a: Agent, s: State): readonly string[] {
   const q = s.question;
   return [
     `The engine asked them: "${q.text}"`,
-    !q.replied
+    !questionReplied(q, s)
       ? "They have not answered yet."
       : agentWantsButton(a, q.fact)
         ? "Only the button or key for it counts as a yes. If they agreed in words, ask them to use it. The engine repeats its question."
@@ -1684,12 +1733,7 @@ export function closingLines(a: Agent, s: State): readonly string[] {
       s.wants.find((w) => !plan(a, s, w).some(todoIsStuck)) ?? null,
       (w2): Fact | null => agentFind(a, w2)
     );
-    const needs = (mapSome(
-      next,
-      (f): readonly (readonly Need[])[] => factAllNeeds(
-        f
-      )
-    ) ?? []).flatMap((group) => group.map((n) => n.fact));
+    const needs = mapSome(next, (f) => factNeeded(f)) ?? [];
     if (needs.includes(last) && needs.some((fact) => agentIsConfirm(a, fact))) {
       return [
         "Once you have that, the engine reads everything back and asks for their yes. Do not ask for it yourself."
@@ -1748,7 +1792,7 @@ export function message(t: Turn): Message {
 export function answered(a: Agent, s: State): Question | null {
   return mapSome(
     s.question,
-    (q): Question | null => q.replied && s.unread && !agentWantsButton(a, q.fact)
+    (q): Question | null => questionReplied(q, s) && s.unread && !agentWantsButton(a, q.fact)
       ? q
       : null
   );
@@ -1807,9 +1851,9 @@ export function voice(id: number, text: string, s: State): State {
   }
   return {
     ...s,
-    talk: s.talk.some((t) => t.id === id)
+    talk: s.talk.some((t) => turnIsOf(t, id))
       ? s.talk.map(
-        (t2): Turn => t2.id === id && t2.line === null
+        (t2): Turn => turnIsOf(t2, id)
           ? { ...t2, text: `${t2.text}${text}`, hearing: "saying" }
           : t2
       )
@@ -1881,7 +1925,8 @@ export function grant(a: Agent, now: Time, trust: Trust, q: Question, s: State):
           trust,
           inputs: q.inputs,
           since: now,
-          firm: false
+          firm: false,
+          spent: false
         }
       )
     };
@@ -1946,7 +1991,15 @@ export function keep(
       ...s,
       known: learn(
         s.known,
-        { fact: f.name, value, trust, inputs: factGather(f, s.known), since: now, firm: false }
+        {
+          fact: f.name,
+          value,
+          trust,
+          inputs: factGather(f, s.known),
+          since: now,
+          firm: false,
+          spent: false
+        }
       )
     };
   }
@@ -1969,6 +2022,9 @@ export function keepSaid(
   if (fresh2 || old && quoted(s.talk, 0, quote)) {
     return keep(now, f, value, "heard", fresh2, s);
   }
+  if (quoted(s.talk, 0, quote)) {
+    return refuse(`"${quote}" is too old for ${f.name}. They have to say it again.`, s);
+  }
   return refuse(`They did not say "${quote}" for ${f.name}.`, s);
 }
 
@@ -1977,6 +2033,7 @@ export function keepSaid(
  * else: another problem needs another solution.
  */
 export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
+  const old = f.lasts === null && !factLapsed(f, s.known);
   switch (f.how.kind) {
     case "infer": {
       let it1: Value;
@@ -1988,7 +2045,7 @@ export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
       let it2: Value;
       const src2 = n.value;
       it2 = { ...src2, items: [] };
-      return keepSaid(now, f, it2, n.quote, f.lasts === null && !lapsed(s.known, f.name), s);
+      return keepSaid(now, f, it2, n.quote, old, s);
     }
     case "pick": {
       const list = f.how.list;
@@ -2000,7 +2057,7 @@ export function takeNote(now: Time, f: Fact, n: Note, s: State): State {
       if (item === null) {
         return refuse(`${n.value.text} is not one of the choices for ${f.name}.`, s);
       }
-      return keepSaid(now, f, itemValue(item), n.quote, f.lasts === null, s);
+      return keepSaid(now, f, itemValue(item), n.quote, old, s);
     }
     default:
       return refuse(`You cannot note ${f.name}.`, s);
@@ -2141,7 +2198,7 @@ export function free(a: Agent, s: State): boolean {
  * about to leave.
  */
 export function untimely(s: State): boolean {
-  return s.due || s.patient || s.leaving || s.runs.some((r) => r.aside);
+  return s.due || s.patient || s.leaving || s.runs.some((r) => r.aside && !r.late);
 }
 
 /**
@@ -2303,7 +2360,7 @@ export function want(a: Agent, name: string | null, shown: readonly string[], s:
   if (f === null) {
     return refuse(`They cannot ask for ${w}.`, s);
   }
-  const asks = factAllNeeds(f).some((group) => group.some((n) => agentIsConfirm(a, n.fact)));
+  const asks = factNeeded(f).some((fact) => agentIsConfirm(a, fact));
   if (factHolds(f, s) && !factActs(f)) {
     return s;
   }
@@ -2508,12 +2565,7 @@ export function hear(text: string, plain: string, seen: number | null, s: State)
         seen
       }
     ],
-    question: mapSome(
-      s.question,
-      (q): Question | null => q.turn <= (seen ?? q.turn)
-        ? { ...q, replied: true }
-        : null
-    ),
+    question: mapSome(s.question, (q): Question | null => q.turn <= (seen ?? q.turn) ? q : null),
     unread: true,
     latest: s.unread ? s.latest : s.nextId,
     nextId: s.nextId + 1
@@ -2644,13 +2696,12 @@ export function isLast(t: Turn, s: State): boolean {
  * is read now.
  */
 export function ask(t: Turn, f: Fact, s: State): State {
-  const replied = s.talk.some((x) => turnAnswers(x, t.id));
-  const q: Question = { turn: t.id, text: t.text, fact: f.name, inputs: t.inputs, replied };
+  const q: Question = { turn: t.id, text: t.text, fact: f.name, inputs: t.inputs };
   const s2: State = { ...s, asked: [...s.asked, q] };
   if (!isLast(t, s2)) {
     return s2;
   }
-  if (replied) {
+  if (questionReplied(q, s2)) {
     const src = dropThought(s2);
     return { ...src, question: q, news: true, unread: true };
   }
@@ -2681,7 +2732,8 @@ export function reached(a: Agent, now: Time, t: Turn, all: boolean, s: State): S
               trust: "verified",
               inputs: t.inputs,
               since: now,
-              firm: false
+              firm: false,
+              spent: false
             }
           )
         };
@@ -2718,6 +2770,10 @@ export function onHeard(a: Agent, now: Time, id: number, s: State): State {
   );
 }
 
+/**
+ * We were interrupted, by them or by something else. If nobody spoke, then we could not be heard,
+ * and that is counted, or else we might say the same thing for ever.
+ */
 export function onCut(a: Agent, now: Time, id: number, text: string, s: State): State {
   const t2 = s.talk.find((t) => t.id === id && t.hearing === "saying") ?? null;
   if (t2 === null) {
@@ -2737,7 +2793,11 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
     unanswered: s.unanswered || text === ""
   };
   const s3: State = through ? reached(a, now, { ...t2, text }, false, s2) : s2;
-  return s3.person || s3.unread ? s3 : resume(a, now, { ...s3, missed: s3.missed + 1 });
+  if (s3.person) {
+    return s3;
+  }
+  const s4: State = { ...s3, missed: s3.missed + 1 };
+  return s4.unread ? s4 : resume(a, now, s4);
 }
 
 /** What work changes, unless the author says: whatever was looked up and can be seen. */
@@ -2765,25 +2825,28 @@ export function finish(
   const known: readonly Known[] = same
     ? learn(
       s.known,
-      { fact: f.name, value, trust: "verified", inputs: r.roots, since: now, firm: true }
+      {
+        fact: f.name,
+        value,
+        trust: "verified",
+        inputs: r.roots,
+        since: now,
+        firm: true,
+        spent: false
+      }
     )
     : s.known;
   const old = w.changes ?? agentVisible(a);
   const chosen = a.facts.filter(
-    (g) => {
-      if (g.how.kind === "pick") {
-        const list = g.how.list;
-        return old.includes(list) && r.inputs.some((i) => i.fact === g.name);
-      }
-      return false;
-    }
+    (g) => old.some((fact) => factPicksFrom(g, fact)) &&
+    r.inputs.some((i) => i.fact === g.name)
   ).map((g2) => g2.name);
   const all: readonly Input[] = [...r.inputs, { fact: f.name, value, trust: "verified" }];
   return {
     ...s,
-    known: forget(known, [...old, ...chosen]),
+    known: retire(known, [...old, ...chosen]),
     wants: same ? s.wants.filter((w2) => w2 !== f.name) : s.wants,
-    runs: s.runs.filter((x2) => x2.aside || agentIsAct(a, x2.fact) || !old.includes(x2.fact)),
+    runs: s.runs.filter((x) => x.aside || agentIsAct(a, x.fact) || !old.includes(x.fact)),
     deeds: [...s.deeds, { fact: f.name, inputs: r.inputs, value, since: now }],
     receipts: w.done.length === 0
       ? s.receipts
@@ -2887,7 +2950,8 @@ export function onRan(a: Agent, now: Time, id: number, outcome: Outcome, s: Stat
             trust: "verified",
             inputs: r2.inputs,
             since: now,
-            firm: false
+            firm: false,
+            spent: false
           }
         )
       };
@@ -2949,7 +3013,15 @@ export function onTold(a: Agent, now: Time, fact: string, value: Value | null, s
       ...s,
       known: learn(
         s.known,
-        { fact: f.name, value: v, trust: "verified", inputs: [], since: now, firm: false }
+        {
+          fact: f.name,
+          value: v,
+          trust: "verified",
+          inputs: [],
+          since: now,
+          firm: false,
+          spent: false
+        }
       ),
       news: s.news || !same && !(s.wants.length === 0)
     };
@@ -3192,7 +3264,7 @@ export function watch(a: Agent, now: Time, s: State): State {
   }
   if (s.thought !== null || !asking(a, s) && (pending(a, s) || s.unanswered && coming(a, s))) {
     if (s.owed === null) {
-      return { ...s, owed: now + a.pace.again * (s.fillers + 1) };
+      return { ...s, owed: now + a.pace.again * Math.max(1, s.fillers) };
     }
     const due = s.owed;
     return due <= now ? filler(a, s) : s;
@@ -3301,18 +3373,9 @@ export function circular(a: Agent, x: number, x2: readonly string[], x3: string)
     return path.includes(name) ||
     (mapSome(
       agentFind(a, name),
-      (f) => factAllNeeds(
+      (f) => factNeeded(
         f
-      ).some(
-        (group) => group.some(
-          (n) => circular(
-            a,
-            fuel,
-            [name, ...path],
-            n.fact
-          )
-        )
-      )
+      ).some((fact) => circular(a, fuel, [name, ...path], fact))
     ) ?? false);
   }
   return unreachable();
@@ -3332,32 +3395,32 @@ export function factBest(f: Fact): Trust {
   }
 }
 
-export function factNeeded(f: Fact): readonly string[] {
-  return factAllNeeds(f).flatMap((group) => group.map((n) => n.fact));
-}
-
 export function needProblems(a: Agent, f: Fact): readonly string[] {
   return factAllNeeds(
     f
   ).flatMap(
     (group) => group.length === 0
       ? [`${f.name} has a need with no way to meet it`]
-      : filterMap(
-        group,
-        (n) => {
-          const g = agentFind(a, n.fact);
-          if (g === null) {
-            return `${f.name} needs ${n.fact}, which does not exist`;
-          }
-          if (g.how.kind === "know") {
-            return `${f.name} needs ${n.fact}, but reference text is not something to know first`;
-          }
-          if (trustCovers(factBest(g), n.trust)) {
-            return null;
-          }
-          return `${f.name} needs ${n.fact} to be more certain than it can ever be`;
-        }
-      )
+      : group.some((way) => way.length === 0)
+        ? [`${f.name} has a need that asks for nothing`]
+        : group.flatMap(
+          (way2) => filterMap(
+            way2,
+            (n) => {
+              const g = agentFind(a, n.fact);
+              if (g === null) {
+                return `${f.name} needs ${n.fact}, which does not exist`;
+              }
+              if (g.how.kind === "know") {
+                return `${f.name} needs ${n.fact}, but reference text is not something to know first`;
+              }
+              if (trustCovers(factBest(g), n.trust)) {
+                return null;
+              }
+              return `${f.name} needs ${n.fact} to be more certain than it can ever be`;
+            }
+          )
+        )
   );
 }
 
@@ -3379,15 +3442,22 @@ export function lineProblems(
         const sure = facts.some((x) => more.includes(x)) ||
         factAllNeeds(
           f
-        ).some((group) => !(group.length === 0) && group.every((n) => facts.includes(n.fact)));
+        ).some(
+          (group) => !(group.length === 0) &&
+          group.every((way) => way.some((n) => facts.includes(n.fact)))
+        );
         const label = `{${facts.join(" or ")}}`;
         return [
           ...sure ? [] : [`the ${what} of ${f.name} uses ${label}, which it does not need`],
           ...filterMap(
             facts,
-            (fact) => mapSome(agentFind(a, fact), (g) => g.secret) ?? false
-              ? `the ${what} of ${f.name} says {${fact}}, which is secret`
-              : null
+            (fact) => {
+              const g = agentFind(a, fact);
+              if (g !== null) {
+                return g.secret ? `the ${what} of ${f.name} says {${fact}}, which is secret` : null;
+              }
+              return sure ? `the ${what} of ${f.name} says {${fact}}, which does not exist` : null;
+            }
           )
         ];
       }
@@ -3492,15 +3562,22 @@ export function howProblems(a: Agent, f: Fact): readonly string[] {
       if (g === null) {
         return [];
       }
+      let it1: readonly string[];
       switch (g.how.kind) {
-        case "run":
-          return [];
-        case "given":
-          return [];
+        case "run": {
+          it1 = [];
+          break;
+        }
+        case "given": {
+          it1 = [];
+          break;
+        }
         default: {
-          return [`${f.name} picks from ${list}, which is not something the application supplies`];
+          it1 = [`${f.name} picks from ${list}, which is not something the application supplies`];
+          break;
         }
       }
+      return [...g.secret ? [`${f.name} picks from ${list}, which is secret`] : [], ...it1];
     }
     case "given": {
       if (f.needs.length === 0) {

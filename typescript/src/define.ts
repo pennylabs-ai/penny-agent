@@ -51,7 +51,7 @@ type At<W, K> = W extends unknown ? (K extends keyof W ? ValueOf<W[K]> : never) 
 type Some<W> = { readonly [K in KeysOf<W>]?: At<W, K> };
 
 /** What `do` receives: the value of every fact it needs, under the same name. For an `either`, it
- * is an object with those of its facts that are known. */
+ * is an object with those of its facts that are known and meet their condition. */
 export type Values<N extends Needs> = { readonly [K in keyof N]: ValueOf<N[K]> };
 
 /** What is left of a value once it has been stored as JSON: a `Date` becomes a string. */
@@ -138,7 +138,8 @@ interface Work<N extends Needs, T> {
   do(values: Values<N>, call: Call): May<T | void | null | undefined>;
   /** How the result is said aloud and shown to the model. */
   readonly text?: (value: NoInfer<T>) => string;
-  /** Said if we have to wait for it. */
+  /** For a lookup, said if it takes a while. For an act that they are waiting for, said as soon as it
+   * starts. */
   readonly wait?: string;
   /** How long it may take, in milliseconds. */
   readonly limit?: number;
@@ -280,7 +281,8 @@ export const atLeast = (fact: Fact<number>, limit: number): Condition<number> =>
   when(fact, { kind: "atLeast", limit: limitOf(limit) });
 
 /** `either({ approval }, { discount: atMost(discount, 10) })`. Everything inside one way must hold.
- * If none of them holds yet, the first that can still be had is pursued. */
+ * If none of them holds yet, the first that is still open is pursued. A way on which they would have
+ * to take something back, or that waits for your application, comes after those. */
 export const either = <W extends readonly Way[]>(...ways: W): Either<W> => ({ ways });
 
 export interface AgentOptions {
@@ -320,10 +322,6 @@ export interface Agent {
 
 const consent = Symbol("consent") as unknown as string;
 
-/** Every way to choose one item of each list. */
-const product = <T>(lists: readonly (readonly T[])[]): T[][] =>
-  lists.reduce<T[][]>((all, list) => all.flatMap((some) => list.map((x) => [...some, x])), [[]]);
-
 /** The pace of a chat, where a silence means nothing. A voice brings its own. */
 export const chatPace: core.Pace = { first: 4000, again: 10_000, limit: 30_000, quiet: 0, nudges: 2 };
 
@@ -362,19 +360,18 @@ export function agent(options: AgentOptions): Agent {
     if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name)) problems.push(`"${name}" cannot be used as a name`);
     names.set(maker, name);
     makers.set(name, maker);
-    const needs: core.Need[][] = [];
+    const needs: core.Way[][] = [];
     for (const key of Reflect.ownKeys(maker.needs) as string[]) {
       const need = maker.needs[key]!;
       if (key === consent) {
         agreements.set(`${name}Agreed`, name);
-        needs.push(needsOf(`${name}Agreed`, need as Fact<true>));
+        needs.push([needsOf(`${name}Agreed`, need as Fact<true>)]);
       } else if ("ways" in need) {
-        // One of the ways has to hold as a whole. The core wants it the other way round.
-        needs.push(...product(need.ways.map((way) => Object.entries(way).flatMap(([n, x]) => needsOf(n, x)))));
+        needs.push(need.ways.map((way) => Object.entries(way).flatMap(([n, x]) => needsOf(n, x))));
       } else if (maker.made.how === "pick" && key === maker.made.list) {
         needsOf(key, need); // The core adds the list to the needs of a `pick` itself.
       } else {
-        needs.push(...needsOf(key, need).map((n) => [n]));
+        needs.push([needsOf(key, need)]);
       }
     }
     facts.push(() => ({

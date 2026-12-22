@@ -44,7 +44,7 @@ theorem holds (ok : Checked a) (events : List (Time × Event)) :
   refine play_induction (I := Holds a) (J := fun log e _ s => Holds a (during log e s) s)
     ?_ ?_ ?_ (fun _ _ _ _ _ h => h) events
   · exact {
-      talk := by simp, question := by simp, thought := by simp, known := by simp, runs := by simp
+      talk := by simp, theirs := by simp, question := by simp, thought := by simp, known := by simp, runs := by simp
       failures := by simp, fresh := by simp, single := by simp, started := by simp
       past := .nil }
   · intro log e s h
@@ -66,35 +66,38 @@ theorem handed (ok : Checked a) {events : List (Time × Event)} {before : List E
 
 /-- **Application code runs only when everything it needs is met**, by the very values that it is
 handed: known, trusted enough, and within the limits. Every value that passes for verified came from
-the application, or from the person's own yes, or is a line that they heard. -/
+the application, or from a button that the person pressed, or is a line that they heard. -/
 theorem gate (ok : Checked a) {events : List (Time × Event)} {before : List Entry} {fact : String}
     {inputs : List Input} (h : Started a events before fact inputs) :
-    (∃ f, a.find fact = some f ∧ ∀ group ∈ f.allNeeds, ∃ n ∈ group, ∃ i ∈ inputs,
+    (∃ f, a.find fact = some f ∧ ∀ group ∈ f.allNeeds, ∃ way ∈ group, ∀ n ∈ way, ∃ i ∈ inputs,
         i.fact = n.fact ∧ i.trust.covers n.trust = true ∧ n.test.passes i.value = true)
       ∧ ∀ i ∈ inputs, i.trust = .verified → Vouched a before i.fact i.value := by
   have h := handed ok h
   obtain ⟨f, find, met⟩ := h.met
   refine ⟨⟨f, find, fun group hg => ?_⟩, h.sure⟩
-  obtain ⟨n, hn, met⟩ := List.any_eq_true.mp (List.all_eq_true.mp met group hg)
-  obtain ⟨i, hi, good⟩ := List.any_eq_true.mp met
+  obtain ⟨way, hw, met⟩ := List.any_eq_true.mp (List.all_eq_true.mp met group hg)
+  refine ⟨way, hw, fun n hn => ?_⟩
+  obtain ⟨i, hi, good⟩ := List.any_eq_true.mp (List.all_eq_true.mp met n hn)
   simp only [Bool.and_eq_true, beq_iff_eq] at good
-  exact ⟨n, hn, i, hi, good.1.1, good.1.2, good.2⟩
+  exact ⟨i, hi, good.1.1, good.1.2, good.2⟩
 
 /-! ## 2. Consent -/
 
 /-- **An act that needs a yes has one, to exactly what it does.** The question was said and heard, the
-person agreed to it, and every value that the act is handed was in the question, unchanged. -/
+person agreed to it, and the yes covers every value that the act is handed, unchanged. That the
+question names those that came from the person or the model is `Checked.named`. -/
 theorem consent (ok : Checked a) {events : List (Time × Event)} {before : List Entry} {fact : String}
     {inputs : List Input} (h : Started a events before fact inputs) (act : a.isAct fact = true)
-    {f : Fact} (find : a.find fact = some f) {n : Need} (needs : [n] ∈ f.allNeeds)
+    {f : Fact} (find : a.find fact = some f) {n : Need} (needs : [[n]] ∈ f.allNeeds)
     (confirm : a.isConfirm n.fact = true) :
     ∃ covered, Agreed a before n.fact covered
       ∧ ∀ i ∈ inputs, i.fact = n.fact
         ∨ ∃ x ∈ covered, x.fact = i.fact ∧ x.value.data = i.value.data := by
   obtain ⟨⟨g, find', met⟩, _⟩ := gate ok h
   rw [find] at find'; cases find'
-  obtain ⟨m, hm, yes, hy, name, _⟩ := met [n] needs
-  rw [List.mem_singleton.mp hm] at name
+  obtain ⟨way, hw, met⟩ := met [[n]] needs
+  rw [List.mem_singleton.mp hw] at met
+  obtain ⟨yes, hy, name, _⟩ := met n (by simp)
   rw [← name] at confirm ⊢
   exact (handed ok h).yes act yes hy confirm
 
@@ -102,9 +105,9 @@ theorem consent (ok : Checked a) {events : List (Time × Event)} {before : List 
 words. -/
 theorem button {log : List Entry} {fact : String} {inputs : List Input}
     (h : Agreed a log fact inputs) (wants : a.wantsButton fact = true) :
-    ∃ turn, .took (.pressed true turn) ∈ log := by
-  obtain ⟨turn, text, asked, _, h | ⟨spoken, _⟩⟩ := h
-  · exact ⟨turn, h.subset (by simp)⟩
+    Pressed a log fact inputs := by
+  rcases h with h | ⟨spoken, _⟩
+  · exact h
   · rw [wants] at spoken; cases spoken
 
 /-! ## 3. One yes, one act -/
@@ -171,8 +174,8 @@ theorem origin_plain (ok : Checked a) {e : Event} {s : State} {k : Known} (h : O
   | told t mem saying line first event f words found how => simp [isConfirm_of found, Fact.confirms, how]
   | given f found how => simp [isConfirm_of found, Fact.confirms, how]
 
-/-- **No yes is used twice.** At no point have more acts been started with a yes than the person has
-given. -/
+/-- **There are never more acts than yeses.** At no point have more acts been started with a yes than
+the person has given. -/
 theorem once (ok : Checked a) (events : List (Time × Event)) :
     (play a events).2.countP (Entry.onYes a) ≤ (play a events).2.countP Entry.isYes := by
   have budget := play_induction (a := a)
@@ -260,7 +263,15 @@ theorem once (ok : Checked a) (events : List (Time × Event)) :
     refine easy (did _ rfl _ rfl) ?_
     simp [unused, waiting, unread]
   | unthink => exact easy (Nat.le_refl _) (by simp [unused, waiting])
-  | mind _ x y thought id question reading =>
+  | retire _ facts =>
+    refine easy (Nat.le_refl _) (Nat.add_le_add_right (Nat.le_of_eq ?_) _)
+    unfold retire
+    dsimp only
+    rw [List.countP_map]
+    congr 1; funext k
+    dsimp only [Function.comp]
+    split <;> rfl
+  | mind _ x y thought id question reading guess =>
     refine easy (Nat.le_refl _) ?_
     unfold unused waiting
     rcases question with same | none
@@ -272,7 +283,6 @@ theorem once (ok : Checked a) (events : List (Time × Event)) :
     cases reading <;> simp [unused, waiting, Event.isYes, thought, unread]
     split <;> simp
   | put => exact easy (Nat.le_refl _) (Nat.le_refl _)
-  | replied => exact easy (Nat.le_refl _) (Nat.le_refl _)
   | unask => exact easy (Nat.le_refl _) (Nat.le_refl _)
   | pressed _ q k question event fact inputs trust soft =>
     refine easy (Nat.le_refl _) ?_
@@ -281,7 +291,7 @@ theorem once (ok : Checked a) (events : List (Time × Event)) :
     unfold unused waiting
     dsimp only
     omega
-  | agreed _ x q k thought question yes fact inputs trust soft =>
+  | agreed _ x q k thought question yes sure fact inputs trust soft =>
     refine easy (Nat.le_refl _) ?_
     have := learn_count (known := s.known) (k := k) (p := fun k => a.isConfirm k.fact)
     have : (if a.isConfirm k.fact = true then 1 else 0) ≤ 1 := by split <;> simp
@@ -334,7 +344,7 @@ theorem change_silent {e : Event} {n : Nat} {s t : State} (c : Change a e n s t)
     cases b with
     | true => rfl
     | false => rw [last rfl] at more; cases more
-  | say _ x silent => exact ⟨fun p => (by rw [silent] at p; cases p), fun _ p => p⟩
+  | say _ x silent ours id => exact ⟨fun p => (by rw [silent] at p; cases p), fun _ p => p⟩
   | voice _ id text silent => exact ⟨fun p => (by rw [silent] at p; cases p), fun _ p => p⟩
   | launch => exact ⟨quiet _ (by simp), fun _ p => p⟩
   | think => exact ⟨quiet _ (by simp), fun _ p => p⟩

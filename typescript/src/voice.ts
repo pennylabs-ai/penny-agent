@@ -22,6 +22,14 @@ export const voicePace: core.Pace = { first: 800, again: 6000, limit: 15_000, qu
 /** Spaces make no sound, so nobody needs to give them back exactly. */
 const size = (text: string): number => text.replaceAll(/\s+/g, "").length;
 
+/** The beginning of `text` that is as long as what was `heard`, with its own spaces. */
+function upTo(text: string, heard: string): string {
+  const sounds = [...text.matchAll(/\S/g)];
+  const last = sounds[Math.min(size(heard), sounds.length) - 1];
+  if (last === undefined) return "";
+  return last === sounds.at(-1) ? text : text.slice(0, last.index + 1);
+}
+
 /**
  * Plays a conversation aloud. The ears are up to you: call `speaking`, `maybe` and `said` on the
  * conversation when your speech recognition hears that someone starts, pauses and finishes.
@@ -79,7 +87,8 @@ export class Voice implements Output {
 
   #stopped(id: number): void {
     const heard = this.#heard.get(id) ?? "";
-    this.#forget(id);
+    // If it is not closed, more of it may follow, and this part of it was still heard.
+    if (this.#closed.has(id)) this.#forget(id);
     this.#conversation?.cut(id, heard);
   }
 
@@ -108,7 +117,7 @@ export class Voice implements Output {
     }
     this.#playing = undefined;
     this.#queue.shift();
-    this.#heard.set(id, (this.#heard.get(id) ?? "") + heard);
+    this.#heard.set(id, (this.#heard.get(id) ?? "") + upTo(text, heard));
     if (playing.signal.aborted || size(heard) < size(text)) {
       this.#queue = this.#queue.filter((next) => next.id !== id);
       this.#stopped(id);

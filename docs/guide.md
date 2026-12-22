@@ -134,7 +134,8 @@ const patient = lookup("their patient record", {
 ```
 
 - `secret` keeps the text of the value away from the model. The model learns that the fact is known, and it can tell from
-  what happens next whether the value met a condition. The value still reaches your code.
+  what happens next whether the value met a condition. The value still reaches your code. A list to `pick` from cannot be
+  secret, because the model has to know what is on it.
 - `tries` limits how often it can fail in one conversation. Set it wherever somebody could guess. The limit is per
   conversation, so count across conversations in your own system.
 - `lasts`, on an `ask`, makes them say it again after some time: `ask("their PIN", { secret: true, lasts: 5 * 60_000 })`.
@@ -160,7 +161,8 @@ takes. So say in the first argument what that is.
 
 ## Acts
 
-An `act` changes something. It runs once, after a yes, and only when somebody asked for it.
+An `act` changes something. It runs once, after a yes. It is started when the model notes that they want it, or without
+that if it is in `always`.
 
 ```ts
 const visits = lookup("their upcoming visits", {
@@ -182,9 +184,12 @@ const cancel = act("cancel a visit", {
 
 - `confirm` is said word for word, with the values in it. It has to name everything that came from the person or the
   model and is not secret, or else the agent does not start. What was looked up or given need not be in it, so name a
-  price or a fee yourself. `confirm: false` does it without asking, for things like saving a note.
+  price or a fee yourself. `confirm: false` does it without asking. Then nothing but the model's word says that they want
+  it, so keep that for things like saving a note.
 - `button: true` accepts only a button or a key press as the yes. Use it when a misheard "yes" would be expensive. If
   that depends on the amount, make two acts with different needs, one with a button and one without.
+- `wait` is said as soon as the work starts, if they are waiting for it, as they are after a yes. That of a lookup is
+  only said if it takes a while.
 - `done` is said when your code has returned. It can use the result: `{cancel}`. After a yes, whatever the model had
   prepared to say is dropped, so that it does not announce the result too early.
 - An act that returns nothing is done. `null`, `false` and `no("…")` mean that it was not.
@@ -375,8 +380,9 @@ a spoken yes rests on it.
 is cached. If a safety check declines a request, the API falls back to another model within the same call. Claude Opus
 5.6 needs an organization with 30-day data retention; name another model if yours has none.
 
-For anything else, implement `Model`. It has two methods: `reply` streams text and at most one note, and `read` returns
-`"yes"`, `"no"` or `"other"`.
+For anything else, implement `Model`. It has two methods. `reply` streams `text`, then `spoken` as soon as it is certain
+that no more words will come, and then at most one `note`. Without `spoken`, the last sentence waits until the note has
+been written. `read` returns `"yes"`, `"no"` or `"other"`.
 
 ## Testing
 

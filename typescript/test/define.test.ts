@@ -161,6 +161,9 @@ test("mistakes are explained in the author's own terms", () => {
   assert.equal(starts(pay("Pay {amount}?", { amount, pin })), "it starts", "a secret need not be read out");
   assert.equal(starts(pay("Pay {amount} with {pin}?", { amount, pin })), "- the confirm line of pay says {pin}, which is secret");
   assert.equal(starts(() => agent({ role: "x", can: { amount, sum: amount } })), '- "the amount" is called both amount and sum; use one name');
+  const cards = lookup("their cards", { secret: true, do: () => choices(["4711"], String) });
+  assert.match(starts(() => agent({ role: "x", can: { card: pick("the card", { cards }) } })), /card picks from cards, which is secret/);
+  assert.match(starts(() => agent({ role: "x", can: { a: lookup("a", { needs: { b: either({ amount }, {}) }, do: () => 1 }) } })), /a has a need that asks for nothing/);
   assert.match(starts(() => agent({ role: "x", can: { today: amount } })), /today is always there/);
   assert.match(starts(() => agent({ role: "x", knows: { price: lookup("the price", { do: () => 1 }) } })), /price is not reference text/);
   assert.match(starts(() => agent({ role: "x", can: { a: act("a", { confirm: false, do: () => {}, changes: [amount] }) } })), /a changes "the amount", which nothing uses/);

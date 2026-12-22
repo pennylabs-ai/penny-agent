@@ -25,6 +25,7 @@ type Effect<K extends core.Effect["kind"]> = Extract<core.Effect, { kind: K }>;
 const value = (x: string | number): core.Value =>
   core.makeValue({ data: JSON.stringify(x), text: String(x), number: typeof x === "number" ? x * 10_000 : null });
 
+/** What is secret, unless a test wants to compare. */
 const SECRET = "4711-secret";
 const LOCKED = "only for those who may read this";
 
@@ -77,11 +78,15 @@ class World {
   readonly runs = new Map<number, Effect<"run">>();
   readonly mouth: { id: number; text: string; closed: boolean }[] = [];
   readonly cuts: core.Event[] = [];
+  /** Everything that got out, except the values that application code is given. */
+  readonly outside: string[] = [];
+  readonly secret: string;
   callsSinceTheySpoke = 0;
   acts = 0;
 
-  constructor(seed: number) {
+  constructor(seed: number, secret = SECRET) {
     this.seed = seed;
+    this.secret = secret;
     this.r = random(seed);
     [this.name, this.a] = agents[seed % agents.length]!;
   }
@@ -117,10 +122,11 @@ class World {
   }
 
   check(o: core.Effect): void {
+    this.outside.push(JSON.stringify(o.kind === "run" ? { ...o, inputs: o.inputs.map((i) => i.fact) } : o));
     switch (o.kind) {
       case "say": {
         if (this.s.person) this.fail("it talks while the person is talking");
-        if (o.text.includes(SECRET)) this.fail("it says a secret");
+        if (o.text.includes(this.secret)) this.fail("it says a secret");
         const playing = this.mouth.find((m) => m.id === o.id);
         if (playing) playing.text += o.text;
         else this.mouth.push({ id: o.id, text: o.text, closed: false });
@@ -143,7 +149,7 @@ class World {
         this.callsSinceTheySpoke++;
         if (this.callsSinceTheySpoke > 20) this.fail("it calls the model again and again");
         const prompt = JSON.stringify(o.prompt);
-        if (prompt.includes(SECRET)) this.fail("a secret is in the prompt");
+        if (prompt.includes(this.secret)) this.fail("a secret is in the prompt");
         const contract = core.agentFind(this.a, "contract");
         if (prompt.includes(LOCKED) && !(contract && core.factReady(contract, this.s.known))) this.fail("locked text is in the prompt");
         return;
@@ -166,10 +172,10 @@ class World {
     const f = core.agentFind(this.a, o.fact) ?? this.fail("it runs something that does not exist");
     const given = (fact: string) => o.inputs.find((i) => i.fact === fact);
     for (const group of core.factAllNeeds(f)) {
-      const met = group.some((n) => {
+      const met = group.some((way) => way.every((n) => {
         const i = given(n.fact);
         return i !== undefined && core.trustCovers(i.trust, n.trust) && core.testPasses(n.test, i.value);
-      });
+      }));
       if (!met) this.fail(`${o.fact} runs although its needs are not met`);
     }
     if (!core.factActs(f)) return;
@@ -210,7 +216,7 @@ class World {
       const items = core.look(this.s.known, f.how.list)?.value.items ?? [];
       return value(items.length > 0 && r.chance(0.95) ? r.one(items).text : "something else");
     }
-    if (f.secret) return value(r.chance(0.7) ? SECRET : `${SECRET}!`);
+    if (f.secret) return value(r.chance(0.7) ? this.secret : `${this.secret}!`);
     return /number|percent/.test(f.about) ? value(r.one([1, 5, 30])) : value(r.one(["A", "B"]));
   }
 
@@ -261,7 +267,7 @@ class World {
     const f = core.agentFind(a, run.fact)!;
     const ok: core.Value = list
       ? core.makeValue({ data: "[1,2]", text: "x or y", items: ["x", "y"].map((t) => ({ data: `"${t}"`, text: t, number: null })) })
-      : f.secret ? value(SECRET) : value(r.one([1, 2]));
+      : f.secret ? value(this.secret) : value(r.one([1, 2]));
     const outcome: core.Outcome = r.chance(0.7) ? { kind: "ok", value: ok } : { kind: r.chance(0.5) ? "no" : "broke", reason: "it did not work" };
     if (outcome.kind === "broke" && core.factActs(f)) this.unclear.add(run.fact);
     else this.unclear.delete(run.fact);
@@ -348,4 +354,19 @@ test("whatever happens, the promises hold and the conversation goes on", () => {
     if (seeds.length === 1) console.log(w.trace.join("\n"));
   }
   if (seeds.length > 1) assert.ok(acts > 500, `only ${acts} acts in ${steps} steps: this tests too little`);
+});
+
+test("with other secrets the same conversation looks and sounds the same", () => {
+  let secrets = 0;
+  for (const seed of seeds.slice(0, 500)) {
+    const [one, other] = [SECRET, "quite another one"].map((secret) => {
+      const w = new World(seed, secret);
+      w.step({ kind: "begin" });
+      for (let i = 0; i < 120 && !w.s.over; i++) w.happen(true);
+      return w;
+    }) as [World, World];
+    secrets += one.s.known.filter((k) => core.agentIsSecret(one.a, k.fact)).length;
+    assert.deepEqual(other.outside, one.outside, `SEED=${seed}`);
+  }
+  if (seeds.length > 1) assert.ok(secrets > 50, `only ${secrets} secrets were known: this tests too little`);
 });

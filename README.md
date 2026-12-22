@@ -96,8 +96,8 @@ wrong or manipulated, a person who lies, replies that come late or twice.
 - **One yes, one act.** There are never more acts started on a yes than there were yeses.
 - **No blind repeats.** If an act may have happened, because it failed halfway or timed out, it is not started again.
 - **Real choices.** What was picked is one of the items your code offered.
-- **Secrets.** What the model is shown does not depend on the text of a secret value, nor on reference text that is
-  locked. It can learn that a secret is known, and whether it met a condition.
+- **Secrets.** At any moment the model would be shown the same if a secret value had another text, or if other words were
+  written in reference text that is locked. It can learn that a secret is known, and whether it met a condition.
 - **Turn-taking.** Once somebody starts to speak, nothing is said until they have finished. Not even a filler.
 
 What a proof like this does not cover matters just as much. The model's free speech can still be wrong. Whether spoken

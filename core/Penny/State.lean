@@ -28,6 +28,8 @@ structure Known where
   stays done when one of them is forgotten, and no longer counts when one has become something
   else. -/
   firm : Bool := false
+  /-- Work that changed something has put it out of date. It no longer counts. -/
+  spent : Bool := false
 deriving Repr, DecidableEq
 
 /-- Application code that is running. -/
@@ -98,9 +100,13 @@ structure Turn where
 deriving Repr, DecidableEq
 
 /-- Words of theirs that may answer what we said in turn `turn`: they came after it, and had not
-crossed with it. -/
+crossed with it. A button is not words. -/
 def Turn.answers (t : Turn) (turn : Nat) : Bool :=
-  t.who == .person && turn < t.id && turn ≤ t.seen.getD turn
+  t.who == .person && !t.plain.isEmpty && turn < t.id && turn ≤ t.seen.getD turn
+
+/-- These are the model's own words, from this call. -/
+def Turn.isOf (t : Turn) (call : Nat) : Bool :=
+  t.id == call && t.who == .agent && t.line.isNone
 
 /-- A line that asks for a yes, together with the values in it. It is open only while it is the last
 thing we said, because a later "yes" may be meant for something else. -/
@@ -111,8 +117,6 @@ structure Question where
   text : String
   fact : String
   inputs : List Input
-  /-- They have said something since. Whether that was a yes is for a model to read. -/
-  replied : Bool := false
 deriving Repr, DecidableEq
 
 /-- Something the model noted down. -/
@@ -295,6 +299,10 @@ structure State where
   out : List Effect := []
 deriving Repr, DecidableEq
 
+/-- They have said something since it was put. Whether that was a yes is for a model to read. -/
+def Question.replied (q : Question) (s : State) : Bool :=
+  s.talk.any fun t => t.answers q.turn
+
 /-! ## The notebook -/
 
 /-- Finds an entry and makes sure that it still counts: everything it was built from has to count
@@ -305,7 +313,7 @@ def alive : Nat → List Known → String → Option Known
     match known.find? fun k => k.fact == fact with
     | none => none
     | some k =>
-      if k.inputs.all fun i =>
+      if !k.spent && k.inputs.all fun i =>
           match alive fuel known i.fact with
           | some x => x.value.data == i.value.data
           | none => k.firm
@@ -323,6 +331,10 @@ def learn (known : List Known) (k : Known) : List Known :=
 def forget (known : List Known) (facts : List String) : List Known :=
   known.filter fun k => !facts.contains k.fact
 
+/-- These facts no longer count, but it is still on record what they belonged to. -/
+def retire (known : List Known) (facts : List String) : List Known :=
+  known.map fun k => if facts.contains k.fact then { k with spent := true } else k
+
 /-- The inputs still have the values they had. -/
 def current (inputs : List Input) (known : List Known) : Bool :=
   inputs.all fun i =>
@@ -337,9 +349,12 @@ def undisturbed (inputs : List Input) (known : List Known) : Bool :=
     | some k => k.value.data == i.value.data
     | none => true
 
-/-- It was known, but something that it belongs to has changed. -/
-def lapsed (known : List Known) (fact : String) : Bool :=
-  (known.any fun k => k.fact == fact) && (look known fact).isNone
+/-- It was known, but it belongs to something that has changed since, or to work that is done. The
+list of a `pick` does not count: when it is looked up again, what they said may still be on it. -/
+def Fact.lapsed (f : Fact) (known : List Known) : Bool :=
+  match known.find? fun k => k.fact == f.name with
+  | none => false
+  | some k => k.spent || !current (k.inputs.filter fun i => !f.picksFrom i.fact) known
 
 /-! ## Needs -/
 
@@ -350,7 +365,7 @@ def Need.holds (n : Need) (known : List Known) : Bool :=
 
 /-- Everything `f` needs is known, trusted enough, and passes its tests. -/
 def Fact.ready (f : Fact) (known : List Known) : Bool :=
-  f.allNeeds.all fun group => group.any fun n => n.holds known
+  f.allNeeds.all fun group => group.any fun way => way.all fun n => n.holds known
 
 /-- Every fact once. -/
 def distinct (inputs : List Input) : List Input :=
@@ -358,7 +373,7 @@ def distinct (inputs : List Input) : List Input :=
 
 /-- The values that satisfy the needs of `f`: what it will be built from. -/
 def Fact.gather (f : Fact) (known : List Known) : List Input :=
-  distinct (f.allNeeds.flatMap fun group => group.filterMap fun n =>
+  distinct (f.allNeeds.flatMap fun group => group.flatMap fun way => way.filterMap fun n =>
     if n.holds known then
       (look known n.fact).map fun k => { fact := k.fact, value := k.value, trust := k.trust }
     else none)
@@ -369,7 +384,7 @@ def Need.metBy (n : Need) (inputs : List Input) : Bool :=
 
 /-- `inputs` alone are enough for everything that `f` needs. -/
 def Fact.metBy (f : Fact) (inputs : List Input) : Bool :=
-  f.allNeeds.all fun group => group.any fun n => n.metBy inputs
+  f.allNeeds.all fun group => group.any fun way => way.all fun n => n.metBy inputs
 
 /-- Leaves out what they have not said yes to, if there is a yes among the inputs: another way to meet
 a need may have turned up since we asked. -/

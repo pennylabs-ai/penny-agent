@@ -149,8 +149,9 @@ def todo (a : Agent) (s : State) : Nat → String → List Todo
       let stop := settledWork a f s
       if !stop.isEmpty then stop else
       let first := f.allNeeds.flatMap fun group =>
-        if group.any fun n => n.holds s.known then [] else
-        bestWay name (group.map fun n =>
+        if group.any fun way => way.all fun n => n.holds s.known then [] else
+        bestWay name (group.map fun way => way.flatMap fun n =>
+          if n.holds s.known then [] else
           match look s.known n.fact, a.find n.fact with
           | some k, some g => [g.unfit k.value]
           | _, _ => todo a s fuel n.fact)

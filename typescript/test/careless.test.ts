@@ -91,6 +91,79 @@ for (const [what, options, count] of [
   });
 }
 
+test("without a model and without a way to be heard it gives up, and does not go round in circles", async () => {
+  const attempt = async (output: (talk: () => Conversation, said: (text: string) => void, clock: FakeClock) => Output) => {
+    const clock = new FakeClock(3);
+    const said: string[] = [];
+    const talk: Conversation = new Conversation(
+      agent({ role: "x", opening: "Hello.", always: { notice: say("This call is recorded.") } }),
+      { model: new ScriptedModel([]), clock, output: output(() => talk, (text) => said.push(text), clock), onError: () => {} },
+    );
+    talk.begin();
+    talk.said("Hello, are you there?");
+    await clock.pass(600_000);
+    return said.length;
+  };
+  const throws = await attempt((_, said) => ({ say: (_, text) => { said(text); throw new Error("the socket is closed"); }, hush() {} }));
+  assert.ok(throws <= 10, `a screen that is gone: ${throws}`);
+  const mouth = (speak: (text: string) => string) => (talk: () => Conversation, said: (text: string) => void, clock: FakeClock) => {
+    const voice = new Voice({ speak: async (text) => { said(text); await clock.sleep(10); return speak(text); } });
+    queueMicrotask(() => voice.attach(talk()));
+    return voice;
+  };
+  const silent = await attempt(mouth(() => ""));
+  assert.ok(silent <= 20, `a line that is dead: ${silent}`);
+  const clips = await attempt(mouth((text) => (text.includes("recorded") ? text.slice(0, -4) : text)));
+  assert.ok(clips <= 30, `a mouth that clips the notice: ${clips}`);
+});
+
+test("what was heard of a reply stays on record when a later part of it fails", async () => {
+  const say = "Your balance is 12 dollars. Your card is blocked. Call the bank.";
+  const next = { say: "Hm." };
+  const clock = new FakeClock();
+  let count = 0;
+  const shown: string[] = [];
+  const chat: Conversation = new Conversation(agent({ role: "x" }), {
+    model: new ScriptedModel([{ say }, next]), clock, onError: () => {},
+    output: { say(id, text) { if (++count === 2) throw new Error("hiccup"); shown.push(text); chat.heard(id); }, hush() {} },
+  });
+  chat.begin();
+  chat.said("How is my account?");
+  await clock.pass(100);
+  assert.equal(chat.state.talk.at(-1)!.text, shown.join(""));
+  assert.match(shown.join(""), /^Your balance is 12 dollars\. /);
+
+  const played: string[] = [];
+  const voice = new Voice({ speak: async (text) => { const heard = text.includes("?") || text.includes("Call") ? text : text.slice(0, 12); played.push(heard); await clock.sleep(50); return heard; } });
+  const slow = { async *reply() { for (const text of say.split(/(?<=\. )/)) { yield { kind: "text" as const, text }; await clock.sleep(200); } }, read: async () => "other" as const };
+  const call = voice.attach(new Conversation(agent({ role: "x" }), { model: slow, clock, output: voice, pace: { quiet: 0 } } as ConstructorParameters<typeof Conversation>[1]));
+  call.begin();
+  call.said("How is my account?");
+  await clock.pass(1000);
+  assert.equal(call.state.talk.at(-1)!.text, played.join(""));
+  assert.ok(played.length > 1);
+});
+
+test("a mouth that changes the spaces has said the values all the same", async () => {
+  const { paid, pay } = payer("I will  pay\n  {amount} to the bank. Is that right?");
+  const clock = new FakeClock();
+  const voice = new Voice({
+    speak: (text, signal) => new Promise((done) => {
+      const began = clock.now();
+      const stop = (length: number) => done(text.slice(0, length).replaceAll(/\s+/g, " ").trim());
+      const cancel = clock.at(began + text.length * 50, () => stop(text.length));
+      signal.addEventListener("abort", () => { cancel(); stop(Math.floor((clock.now() - began) / 50)); });
+    }),
+  });
+  const talk = voice.attach(new Conversation(agent({ role: "x", can: { pay } }), { model: new ScriptedModel([asks, ...quiet(5)]), output: voice, clock }));
+  talk.begin();
+  talk.said("Pay the 900");
+  await clock.pass(1800);
+  talk.press(true);
+  await clock.pass(100);
+  assert.deepEqual(paid, ["$900"]);
+});
+
 test("a key counts while the question is still being read out, if the values were heard", async () => {
   const pressing = async (after: number) => {
     const { paid, pay } = payer();
@@ -276,6 +349,25 @@ test("an open way is taken before one that somebody would have to change their m
   await stage.begin();
   await stage.says("I want to join, I'm 16");
   assert.equal(stage.reply, "Who is your parent?");
+});
+
+test("one way is taken as a whole, and nothing is asked that belongs to another", async () => {
+  const seats = ask("how many seats", { as: number });
+  const code = ask("the voucher code");
+  const email = ask("the manager's email");
+  const order = act("order", {
+    needs: { allowed: either({ seats: atMost(seats, 10), code }, { email }) },
+    confirm: false,
+    do: () => {},
+  });
+  const stage = new Stage(agent({ role: "x", can: { order } }), {
+    script: [{ note: { want: "order", facts: [note("seats", "50")] } }, { say: "Who is your manager?" }],
+  });
+  await stage.begin();
+  await stage.says("50 seats please");
+  const { situation } = stage.model.requests.at(-1)!.prompt;
+  assert.match(situation, /You still need email/);
+  assert.doesNotMatch(situation, /You still need (code|seats)/);
 });
 
 test("what only the application can supply is asked for in the right way, and picked up when it comes", async () => {

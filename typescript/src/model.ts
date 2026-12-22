@@ -4,6 +4,9 @@ import type { Agent } from "./define.ts";
 /** What a model produces: words to say, and at most one note. */
 export type Chunk =
   | { readonly kind: "text"; readonly text: string }
+  /** All the words are there, and only a note may follow. The last sentence is held back until it is
+   * certain that it is complete, so this lets it be spoken while the note is still being written. */
+  | { readonly kind: "spoken" }
   | { readonly kind: "note"; readonly input: unknown };
 
 export interface Request {
@@ -16,7 +19,7 @@ export type Schema = { readonly [key: string]: unknown };
 
 /** Anything that can hold a conversation. Two methods, so that any provider can be plugged in. */
 export interface Model {
-  /** Streams a reply: words first, then the note if there is one. */
+  /** Streams a reply: words first, then `spoken`, then the note if there is one. */
   reply(request: Request, signal: AbortSignal): AsyncIterable<Chunk>;
   /** Reads whether a reply is a yes to exactly the question. It sees nothing else, and it runs at
    * the same time as `reply`, so a small and fast model is a good choice. */

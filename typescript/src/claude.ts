@@ -50,6 +50,8 @@ export function claude(options: ClaudeOptions = {}): Model {
       for await (const event of stream) {
         if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
           yield { kind: "text", text: event.delta.text };
+        } else if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
+          yield { kind: "spoken" };
         }
       }
       const { stop_reason, content } = await stream.finalMessage();

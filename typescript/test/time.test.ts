@@ -120,6 +120,26 @@ test("a model that gets stuck after its first sentence is covered for", async ()
   assert.deepEqual(spoken, [[0, "Let me think."], [6700, "One moment."]]);
 });
 
+test("the last sentence does not wait for the note that follows it", async () => {
+  const clock = new FakeClock();
+  const spoken: [number, string][] = [];
+  const voice = new Voice({ speak: async (text) => { spoken.push([clock.now() - 1_000_000, text]); return text; } });
+  const model = {
+    async *reply() {
+      yield { kind: "text" as const, text: "We open at nine." };
+      yield { kind: "spoken" as const };
+      await clock.sleep(700);
+      yield { kind: "note" as const, input: {} };
+    },
+    read: async () => "other" as const,
+  };
+  const talk = voice.attach(new Conversation(agent({ role: "x" }), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("When do you open?");
+  await clock.pass(1000);
+  assert.deepEqual(spoken, [[0, "We open at nine."]]);
+});
+
 test("a line that stays silent is hung up, whatever the model notes", async () => {
   const stage = new Stage(simple(), { speed, script: Array.from({ length: 20 }, (): Line => ({ say: "Still there?", note: {} })) });
   await stage.begin();

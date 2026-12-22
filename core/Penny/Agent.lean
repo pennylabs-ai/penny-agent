@@ -87,6 +87,9 @@ structure Need where
   test : Test := .holds
 deriving Repr, DecidableEq
 
+/-- These needs together are one way to meet a group. -/
+abbrev Way := List Need
+
 /-! ## Exact words -/
 
 inductive Piece
@@ -144,8 +147,8 @@ structure Fact where
   /-- What the fact is, in a few words, for the model. -/
   about : String
   how : How
-  /-- Every group must hold; a group holds when any one of its needs does. -/
-  needs : List (List Need) := []
+  /-- Every group must hold; a group holds when any one of its ways does as a whole. -/
+  needs : List (List Way) := []
   /-- How long it stays true once learned. -/
   lasts : Option Time := none
   /-- Never show the value to the model or say it, only that it is known. -/
@@ -196,10 +199,20 @@ def Agent.find (a : Agent) (name : String) : Option Fact :=
   a.facts.find? fun f => f.name == name
 
 /-- What the fact needs, counting the list that a `pick` picks from. -/
-def Fact.allNeeds (f : Fact) : List (List Need) :=
+def Fact.allNeeds (f : Fact) : List (List Way) :=
   match f.how with
-  | .pick list => [{ fact := list }] :: f.needs
+  | .pick list => [[{ fact := list }]] :: f.needs
   | _ => f.needs
+
+/-- The names of everything that it needs or may need. -/
+def Fact.needed (f : Fact) : List String :=
+  f.allNeeds.flatMap fun group => group.flatMap fun way => way.map fun n => n.fact
+
+/-- It is picked from this list. -/
+def Fact.picksFrom (f : Fact) (fact : String) : Bool :=
+  match f.how with
+  | .pick list => list == fact
+  | _ => false
 
 /-- The application code behind it, if there is any. -/
 def Fact.work (f : Fact) : Option Work :=

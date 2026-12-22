@@ -20,8 +20,8 @@ def circular (a : Agent) : Nat → List String → String → Bool
   | 0, _, _ => true
   | fuel + 1, path, name =>
     path.contains name
-      || ((a.find name).map fun f => f.allNeeds.any fun group =>
-            group.any fun n => circular a fuel (name :: path) n.fact).getD false
+      || ((a.find name).map fun f => f.needed.any fun fact =>
+            circular a fuel (name :: path) fact).getD false
 
 /-- The highest trust the fact can ever have. -/
 def Fact.best (f : Fact) : Trust :=
@@ -31,13 +31,11 @@ def Fact.best (f : Fact) : Trust :=
   | .pick _ => .heard
   | _ => .verified
 
-def Fact.needed (f : Fact) : List String :=
-  f.allNeeds.flatMap fun group => group.map fun n => n.fact
-
 def needProblems (a : Agent) (f : Fact) : List String :=
   f.allNeeds.flatMap fun group =>
     if group.isEmpty then [f.name ++ " has a need with no way to meet it"]
-    else group.filterMap fun n =>
+    else if group.any fun way => way.isEmpty then [f.name ++ " has a need that asks for nothing"]
+    else group.flatMap fun way => way.filterMap fun n =>
       match a.find n.fact with
       | none => some (f.name ++ " needs " ++ n.fact ++ ", which does not exist")
       | some g =>
@@ -55,14 +53,29 @@ def lineProblems (a : Agent) (f : Fact) (what : String) (line : Line) (more : Li
     | .words _ => []
     | .value facts =>
       let sure := facts.any (more.contains ·)
-        || f.allNeeds.any fun group => !group.isEmpty && group.all fun n => facts.contains n.fact
+        || f.allNeeds.any fun group =>
+            !group.isEmpty && group.all fun way => way.any fun n => facts.contains n.fact
       let label := "{" ++ " or ".intercalate facts ++ "}"
       (if sure then []
         else ["the " ++ what ++ " of " ++ f.name ++ " uses " ++ label ++ ", which it does not need"])
       ++ facts.filterMap fun fact =>
-          if ((a.find fact).map fun g => g.secret).getD false then
-            some ("the " ++ what ++ " of " ++ f.name ++ " says {" ++ fact ++ "}, which is secret")
-          else none
+          match a.find fact with
+          | some g =>
+            if g.secret then
+              some ("the " ++ what ++ " of " ++ f.name ++ " says {" ++ fact ++ "}, which is secret")
+            else none
+          | none =>
+            if sure then
+              some ("the " ++ what ++ " of " ++ f.name ++ " says {" ++ fact ++ "}, which does not exist")
+            else none
+
+/-- The exact words that the engine may say for a fact. -/
+def Fact.lines (f : Fact) : List Line :=
+  match f.how with
+  | .run w => [w.wait, w.done]
+  | .say line => [line]
+  | .confirm line _ => [line]
+  | _ => []
 
 /-- What a yes covers has to be said: whatever the person told us or picked, or the model worked out,
 and the work uses. -/
@@ -107,10 +120,12 @@ def howProblems (a : Agent) (f : Fact) : List String :=
     match a.find list with
     | none => []
     | some g =>
-      match g.how with
-      | .run _ => []
-      | .given => []
-      | _ => [f.name ++ " picks from " ++ list ++ ", which is not something the application supplies"]
+      -- Whether something is on a secret list could be found out by trying.
+      (if g.secret then [f.name ++ " picks from " ++ list ++ ", which is secret"] else [])
+      ++ match g.how with
+        | .run _ => []
+        | .given => []
+        | _ => [f.name ++ " picks from " ++ list ++ ", which is not something the application supplies"]
   | .given =>
     if f.needs.isEmpty then []
     else [f.name ++ " comes from the application, so it cannot need anything"]

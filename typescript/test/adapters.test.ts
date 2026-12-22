@@ -65,6 +65,7 @@ test("claude: words are streamed, then the note", async () => {
   assert.deepEqual(await collect(model), [
     { kind: "text", text: "Hi " },
     { kind: "text", text: "Sam." },
+    { kind: "spoken" },
     { kind: "note", input: { want: "pay" } },
   ]);
   const [body] = bodies;
@@ -83,7 +84,7 @@ test("claude: words are streamed, then the note", async () => {
 test("claude: a note that was cut off is not used, and a refusal is an error", async () => {
   const cut = fake(() => claudeStream("max_tokens", '{"want":"pa'));
   const chunks = await collect(claude({ client: new Anthropic({ apiKey: "test", fetch: cut.fetch }) }));
-  assert.ok(chunks.every((c) => c.kind === "text"));
+  assert.ok(chunks.every((c) => c.kind !== "note"));
   const refused = fake(() => claudeStream("refusal"));
   await assert.rejects(collect(claude({ client: new Anthropic({ apiKey: "test", fetch: refused.fetch }) })), /declined/);
 });
@@ -112,6 +113,11 @@ test("openai: words are streamed, then the note", async () => {
     ]),
   );
   const model = openai({ model: "any", client: new OpenAI({ apiKey: "test", fetch }) });
-  assert.deepEqual((await collect(model)).at(-1), { kind: "note", input: { want: "pay" } });
+  assert.deepEqual(await collect(model), [
+    { kind: "text", text: "Hi " },
+    { kind: "text", text: "Sam." },
+    { kind: "spoken" },
+    { kind: "note", input: { want: "pay" } },
+  ]);
   assert.deepEqual(bodies[0].messages.map((m: any) => m.role), ["system", "assistant", "user", "user"]);
 });

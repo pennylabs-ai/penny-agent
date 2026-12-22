@@ -71,8 +71,8 @@ may be assumed, everything else has to be at least heard.
 values they had. So a correction needs no special handling. If they give another phone number, the patient record that
 was found with the old one no longer counts, nor do the visits that were looked up for that patient, nor the visit they
 picked. If they go back to the old number, all of that counts again, except what has expired or was looked up since.
-Their own answers are more particular: once something they belonged to has changed, the model needs a new quote for
-them, so that "4" is not taken for the answer to the next problem as well.
+Their own answers and choices are more particular: once something they belonged to has changed, the model needs a new
+quote for them, so that "4" is not taken for the answer to the next problem as well.
 
 Finished acts are different. What is done stays done when something is forgotten. It no longer counts for a want when
 the person has given another value for it.
@@ -137,7 +137,8 @@ silence itself: with the `wait` line of the work they are waiting for, if there 
 
 Most of the time it does not come to that:
 
-- The model speaks before it takes notes, in one call. Sentences are passed on one by one.
+- The model speaks before it takes notes, in one call. Sentences are passed on one by one, and the last one does not wait
+  for the notes.
 - `maybe` starts the call before it is certain that they have finished. Its words, its notes and the reading of a yes
   are all held back. If what they said in the end is the same, they are released. If it is not, or if they go on
   talking, they are thrown away. Your code is never started on a guess.

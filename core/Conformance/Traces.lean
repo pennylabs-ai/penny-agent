@@ -110,7 +110,7 @@ def work (act : Bool) (wait done : Line) (changes : Option (List String)) : Gen 
 def wildFact (all : List String) (name : String) : Gen Fact := do
   let any := do if ← chance 90 then oneOf all (one names) else one names
   let need : Gen Need := return { fact := ← any, trust := ← one [.assumed, .heard, .verified], test := ← test }
-  let needs ← many 2 (many 2 need)
+  let needs ← many 2 (many 2 (many 2 need))
   let line := lineOf all 50
   let how : How ← match ← below 9 with
     | 0 => pure .ask
@@ -134,20 +134,20 @@ def trustOf (f : Fact) : Gen Trust := do
 /-- A fact that can be learned, given the ones before it. -/
 def tameFacts (before : List Fact) (name : String) : Gen (List Fact) := do
   let usable := before.filter fun f => match f.how with | .know _ => false | _ => true
-  let need : Gen (List Need) := do
+  let need : Gen (Option Need) := do
     match usable[← below usable.length]? with
-    | none => return []
+    | none => return none
     | some f =>
-      let one : Need := { fact := f.name, trust := ← trustOf f, test := ← if ← chance 35 then test else pure .holds }
-      if ← chance 80 then return [one]
-      match usable[← below usable.length]? with
-      | some g => return [one, { fact := g.name, trust := ← trustOf g }]
-      | none => return [one]
-  let needs := (← many 3 need).filter fun g => !g.isEmpty
-  let sure := needs.filterMap fun g => match g with | [n] => some n.fact | _ => none
+      return some { fact := f.name, trust := ← trustOf f, test := ← if ← chance 35 then test else pure .holds }
+  let way : Gen Way := return (← need).toList ++ (← if ← chance 40 then need else pure none).toList
+  let group : Gen (List Way) := do
+    if ← chance 75 then return (← need).toList.map fun n => [n]
+    return (← way) :: (← way) :: (← if ← chance 20 then way else pure []) :: []
+  let needs := ((← many 3 group).map fun g => g.filter fun w => !w.isEmpty).filter fun g => !g.isEmpty
+  let sure := needs.filterMap fun g => match g with | [[n]] => some n.fact | _ => none
   let line (extra : List String) : Gen Line := do
     if (sure ++ extra).isEmpty then return [.words (← one texts)] else lineOf (sure ++ extra) 50
-  let asks := needs.flatten.filterMap fun n => match (before.find? fun f => f.name == n.fact).map Fact.how with
+  let asks := needs.flatten.flatten.filterMap fun n => match (before.find? fun f => f.name == n.fact).map Fact.how with
     | some .ask | some (.pick _) => some n.fact
     | _ => none
   let base : Fact := { name := name, about := ← one texts, how := .ask, needs := needs,
@@ -176,7 +176,7 @@ def tameFacts (before : List Fact) (name : String) : Gen (List Fact) := do
     let agreed : Fact :=
       { name := name ++ "Agreed", about := "yes", how := .confirm question (← chance 25), needs := needs }
     let trust ← one [Trust.heard, .heard, .heard, .verified]
-    return [agreed, { base with how := how, needs := needs ++ [[{ fact := agreed.name, trust := trust }]] }]
+    return [agreed, { base with how := how, needs := needs ++ [[[{ fact := agreed.name, trust := trust }]]] }]
 
 def pace : Gen Pace :=
   return { first := ← one [0, 800, 5], again := ← one [0, 6000, 7], limit := ← one [15000, 15000, 30, 1, 0],
@@ -294,7 +294,7 @@ def likely (a : Agent) (s : State) : Gen (List Event) := do
   for r in s.runs do out := out ++ [.ran r.id (← outcome)]
   if let some q := s.question then
     out := out ++ [.pressed (← chance 70) q.turn]
-    unless q.replied do out := out ++ [← said s, ← said s]
+    unless q.replied s do out := out ++ [← said s, ← said s]
   if s.person then out := out ++ [← said s, ← said s]
   return out
 

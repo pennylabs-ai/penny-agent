@@ -117,6 +117,56 @@ test("what has expired has to be said again, not quoted again", async () => {
   assert.deepEqual(prompts, [false, true, false, false]);
 });
 
+test("what is on offer now is not chosen with words about something else", async () => {
+  const problem = ask("the problem");
+  const options = lookup("the options", { needs: { problem }, do: () => choices(["4", "6"], String) });
+  const solution = pick("their solution", { options }, { needs: { problem } });
+  const handed: string[] = [];
+  const hand = act("hand it in", { needs: { problem, solution }, confirm: false, do: (v) => void handed.push(`${v.problem} is ${v.solution}`) });
+  const stage = new Stage(agent({ role: "x", can: { hand }, pace }), {
+    script: [
+      { note: { want: "hand", facts: [fact("problem", "2 + 2")] } },
+      { say: "Four or six?", note: { asked: ["solution"] } },
+      { note: { facts: [fact("solution", "4", "it is 4")] } },
+      { say: "Handed in." },
+      { note: { want: "hand", facts: [fact("problem", "3 + 3")] } },
+      // The model takes the old answer for an answer to the new problem.
+      { note: { facts: [fact("solution", "4", "it is 4")] } },
+      { say: "Four or six?", note: { asked: ["solution"] } },
+      { note: { facts: [fact("solution", "6")] } },
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says("2 + 2");
+  await stage.says("it is 4");
+  await stage.says("Now 3 + 3");
+  assert.deepEqual(handed, ["2 + 2 is 4"]);
+  await stage.says("6");
+  assert.deepEqual(handed, ["2 + 2 is 4", "3 + 3 is 6"]);
+});
+
+test("a what-if that never answers does not keep them from what they want", async () => {
+  const guests = ask("how many guests");
+  const price = lookup("the price", { needs: { guests }, do: ({ guests }) => (guests === "50" ? new Promise<string>(() => {}) : "40 dollars") });
+  const booked: string[] = [];
+  const book = act("book", { needs: { guests, price }, confirm: "A table for {guests}, {price}?", do: ({ guests }) => void booked.push(guests) });
+  const stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    read: () => "yes",
+    script: [
+      { say: "Let me see.", note: { suppose: [{ fact: "price", given: [fact("guests", "50", "fifty")] }] } },
+      { say: "I cannot find out." },
+      { note: { want: "book", facts: [fact("guests", "4", "four")] } },
+      ...many(quiet),
+    ],
+  });
+  await stage.begin();
+  await stage.says("What would it be for fifty?", 20_000);
+  await stage.says("Then four", 1000);
+  await stage.says("Yes", 1000);
+  assert.deepEqual(booked, ["4"]);
+});
+
 test("a lookup that was on its way during an act does not bring back the old value", async () => {
   let money = 100;
   const log: string[] = [];

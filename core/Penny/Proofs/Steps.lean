@@ -27,7 +27,7 @@ theorem utter_changes (t : Turn) (s : State)
     have silent : s.person = false := by
       cases p : s.person <;> simp_all
     refine .then_ (.one (.say s { t with id := s.nextId, who := .agent, hearing := .saying }
-      silent exact)) ?_
+      silent rfl rfl exact)) ?_
     refine .then_ (.one (.signal _ (.close s.nextId) rfl)) ?_
     refine .then_ (.one (.unask _)) ?_
     refine .then_ (.one (.number _ (s.nextId + 1) (Nat.le_succ _))) ?_
@@ -46,22 +46,34 @@ theorem voice_changes (id : Nat) (text : String) (s : State) :
     have silent : s.person = false := by
       cases p : s.person <;> simp_all
     refine .then_ (.one (.voice s id text silent)) (.then_ (.one (.unask _))
-      (.then_ (.one (.talk _ (if s.talk.any fun t => t.id == id then
+      (.then_ (.one (.talk _ (if s.talk.any fun t => t.isOf id then
           s.talk.map fun t =>
-            if t.id == id && t.line.isNone then { t with text := t.text ++ text, hearing := .saying }
-            else t
-        else s.talk ++ [{ id := id, text := text, hearing := .saying }]) ?_)) (.same {})))
-    intro t ht _
-    split at ht
-    · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
-      split
-      · rename_i own
-        simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at own
-        exact .inl own.2
-      · exact .inr hx
-    · rcases List.mem_append.mp ht with ht | ht
-      · exact .inr ht
-      · exact .inl (by rw [List.mem_singleton.mp ht])
+            if t.isOf id then { t with text := t.text ++ text, hearing := .saying } else t
+        else s.talk ++ [{ id := id, text := text, hearing := .saying }]) ?_ ?_)) (.same {})))
+    · intro t ht _
+      split at ht
+      · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+        split
+        · rename_i own
+          simp only [Turn.isOf, Bool.and_eq_true, Option.isNone_iff_eq_none] at own
+          exact .inl own.2
+        · exact .inr hx
+      · rcases List.mem_append.mp ht with ht | ht
+        · exact .inr ht
+        · exact .inl (by rw [List.mem_singleton.mp ht])
+    · intro t ht who
+      split at ht
+      · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+        split at who
+        · rename_i own
+          simp only [Turn.isOf, Bool.and_eq_true, beq_iff_eq] at own
+          simp [own.1.2] at who
+        · rename_i other
+          rw [ite_eq_right other]
+          exact .inl hx
+      · rcases List.mem_append.mp ht with ht | ht
+        · exact .inl ht
+        · rw [List.mem_singleton.mp ht] at who; cases who
 
 theorem dropThought_changes (s : State) : Changes a e 0 s (dropThought s) := by
   unfold dropThought
@@ -118,7 +130,7 @@ theorem keepSaid_changes (f : Fact) (mem : f ∈ a.facts) (opens : f.open = true
   dsimp only
   split
   · exact keep_changes f mem opens _ _ (by simp) _ s offered
-  · exact refuse_changes _ s
+  · split <;> exact refuse_changes _ s
 
 theorem takeNote_changes (f : Fact) (mem : f ∈ a.facts) (n : Note) (s : State) :
     Changes a e 0 s (takeNote now f n s) := by
@@ -194,7 +206,7 @@ theorem takeAll_known (notes : List Note) (s : State) :
     dsimp only
     split
     · exact kept _ _ _ _ t mem (by simp) plain offered fine
-    · exact fine
+    · split <;> exact fine
   have noted : ∀ (f : Fact) (n : Note) (t : State), f ∈ a.facts → Fine t →
       Fine (takeNote now f n t) := by
     intro f n t mem fine
@@ -427,7 +439,10 @@ theorem todo_clear {s : State} {fuel : Nat} : ∀ {name n : String},
       split at h
       · simp at h
       obtain ⟨way, hw, h⟩ := mem_bestWay h
-      obtain ⟨m, _, rfl⟩ := List.mem_map.mp hw
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hw
+      obtain ⟨m, _, h⟩ := List.mem_flatMap.mp h
+      split at h
+      · simp at h
       split at h
       · exact absurd (List.mem_singleton.mp h).symm (unfit_not_start _ _ _)
       · exact ih h
