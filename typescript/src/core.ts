@@ -2920,8 +2920,7 @@ export function honour(a: Agent, now: Time, s: State): State {
 }
 
 /**
- * What the model asks back about, as it was before its note and still is: if it takes something else
- * down in the same breath, that is no other question than ours. They have to have heard words of its own.
+ * What the model asks back about, as it was before its note. They have to have heard words of its own.
  * What only the application can supply is no matter of yes or no.
  */
 export function askedBack(
@@ -2939,21 +2938,19 @@ export function askedBack(
       ? null
       : mapSome(
         look(before, fact),
-        (k): Input | null => {
-          const i: Input = { fact, value: k.value, trust: k.trust };
-          return current([i], s.known) ? i : null;
-        }
+        (k): Input => ({
+          fact,
+          value: k.value,
+          trust: k.trust
+        })
       )
   );
 }
 
-/** Takes note of what it asks back about. It can put off our question like that in three turns in a row. */
+/** Takes note of what it asks back about. It can put off our question like that three times in a row. */
 export function hold(new_: boolean, back: readonly Input[], s: State): State {
   if (back.length === 0) {
     return { ...s, rechecks: new_ ? 0 : s.rechecks };
-  }
-  if (!(s.recheck.length === 0)) {
-    return { ...s, recheck: back };
   }
   return s.rechecks < 3 ? { ...s, recheck: back, rechecks: s.rechecks + 1 } : s;
 }
@@ -3038,8 +3035,7 @@ export function wrapUp(a: Agent, t: Thought, s: State): State {
   const hanging = !(gaps.length === 0) && !s2.patient && !s2.leaving && !t.muted &&
   !gaps.some((x) => t.asked.includes(x)) &&
   (forgetful || !gaps.some((x2) => t.shown.includes(x2)));
-  const vain = !t.muted &&
-  s2.wants.some((w) => !t.wants.includes(w) && plan(a, s2, w).some(todoIsStuck));
+  const vain = s2.wants.some((w) => !t.wants.includes(w) && plan(a, s2, w).some(todoIsStuck));
   if ((hanging || vain) && !s2.news && s2.extra < 2) {
     return { ...s2, news: true, extra: s2.extra + 1 };
   }

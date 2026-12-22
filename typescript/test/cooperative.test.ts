@@ -152,14 +152,12 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     });
   });
 
-  /** The last call of the model has failed. */
-  let failed = false;
   /** The model. It answers what is open, as far as its prompt says, and notes what is not on record yet. */
   async function* reply({ prompt: { messages, situation } }: Request, signal: AbortSignal): AsyncGenerator<Chunk> {
     counts("the model is called", 12);
     await takes(r.chance(0.1) ? 3000 : 100 + r.below(1200));
-    // Never twice in a row, because then they are asked to say it again.
-    if (!failed && (failed = snag(0.05))) throw new Error("planned");
+    // Not if the engine still remembers a failure, because after two of them they are asked to say it again.
+    if (talk.state.lost === 0 && snag(0.05)) throw new Error("planned");
 
     const said = (who: core.Speaker, from = 0) =>
       messages.slice(from).flatMap((m) => (m.who === who ? m.text : [])).join(" ");
@@ -234,7 +232,6 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     };
     if (!signal.aborted) note(`      ${JSON.stringify(input)}`);
     yield { kind: "note", input };
-    failed = false;
   }
   const read = ({ reply }: { readonly reply: string }) =>
     work("it reads", slowReader ? 300 + r.below(2500) : r.below(300), (): core.Reading => {
@@ -409,7 +406,8 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     note("them:  (they sign)");
     signed = true;
     latest = "";
-    turn = speaks();
+    // What they were asked behind that still stands.
+    turn = { ...speaks(), from: heard.lastIndexOf(SIGN) + SIGN.length };
     debts = debts.filter(({ what }) => what !== "a question");
     debts.push({ what: "a question", paid: () => question() !== "" || asked() !== "" });
     talk.tell("signed", true);

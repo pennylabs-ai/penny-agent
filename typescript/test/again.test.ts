@@ -78,6 +78,23 @@ test("asking back works twice in a row, and if they talk over it", async () => {
   }
 });
 
+test("asking back about one thing after another works as often as it takes", async () => {
+  const { paid, pay } = payment();
+  const values = ["5", "50", "15", "150", "1500", "500"];
+  const stage = await play({ role: "x", can: { pay } }, values.flatMap((value, i): Line[] => (i === 0
+    ? [{ note: { want: "pay", facts: [fact("amount", value)] } }]
+    : [{ say: `${value}, do you mean?`, note: { asked: ["amount"] } }, { say: "", note: { facts: [fact("amount", value)] } }])), {
+    read: ({ reply }) => (/^(yes|exactly)/i.test(reply) ? "yes" : "other"),
+  });
+  for (const [i, value] of values.entries()) {
+    await stage.says(`It is ${value}`, 1000);
+    if (i > 0) assert.equal(stage.reply, `${value}, do you mean?`);
+    if (i > 0) await stage.says("Exactly", 1000);
+    assert.equal(stage.reply, `Pay ${value} dollars?`);
+  }
+  assert.deepEqual(paid, []);
+});
+
 test("a model that always says that it has asked cannot put off our question for ever", async () => {
   const { paid, pay } = payment();
   const asked = { asked: ["amount"] };
@@ -565,6 +582,54 @@ test("a yes that has been read counts, even if the model declines to answer or f
     await stage.says("yes", 5000);
     assert.equal(stage.reply, "Paying. Paid.");
   }
+});
+
+test("a yes that has been read counts, even if the model fails twice", async () => {
+  for (const takes of [100, 5000]) {
+    const pay = act("pay", { confirm: "Pay?", wait: "Paying.", done: "Paid.", do: () => stage.clock.sleep(takes) });
+    const stage: Stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
+      { note: { want: "pay" } }, { after: 300, fail: true }, { after: 300, fail: true },
+    ]);
+    await stage.says("Pay my bill");
+    await stage.says("yes", 10_000);
+    assert.equal(stage.reply, "Paying. Paid.");
+  }
+});
+
+test("if everything after a yes is declined, the model is not asked over and over", async () => {
+  const pay = act("pay", { confirm: "Pay?", done: "Paid.", do: () => {} });
+  const stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
+    { note: { want: "pay" } }, ...Array.from({ length: 20 }, () => ({ after: 500, decline: true })),
+  ]);
+  await stage.says("Pay my bill");
+  await stage.says("yes", 60_000);
+  assert.equal(stage.reply, "Paid.");
+  assert.equal(stage.model.requests.length, 3);
+});
+
+test("if the model declines to tell them what they asked with their yes, it is asked once more", async () => {
+  const amount = ask("the amount", { as: number });
+  const fee = lookup("the fee", { needs: { amount }, do: ({ amount }) => `${amount / 10} dollars` });
+  const pay = act("pay the bill", { needs: { amount }, confirm: "Pay {amount} dollars?", done: "Paid {amount}.", do: () => {} });
+  const stage = await play({ role: "x", can: { pay, fee }, pace: chatPace }, [
+    { note: { want: "pay", facts: [fact("amount", "5")] } },
+    { note: { suppose: [{ fact: "fee", given: [fact("amount", "50")] }] } }, { decline: true },
+    ({ prompt }) => ({ say: /fee with 50: 5 dollars/.test(prompt.situation) ? "For 50 the fee would be 5 dollars." : "" }),
+  ]);
+  await stage.says("Pay 5");
+  await stage.says("Yes. And what would the fee be for 50?", 60_000);
+  assert.equal(stage.reply, "Paid 5. For 50 the fee would be 5 dollars.");
+});
+
+test("if the model declines to tell them that the work has failed, it is asked once more", async () => {
+  const pay = act("pay", { confirm: "Pay?", do: () => no("the card was refused") });
+  const stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
+    { note: { want: "pay" } }, { say: "" }, { decline: true },
+    ({ prompt }) => ({ say: /the card was refused/.test(prompt.situation) ? "Your card was refused." : "" }),
+  ]);
+  await stage.says("Pay my bill");
+  await stage.says("yes", 5000);
+  assert.equal(stage.reply, "Your card was refused.");
 });
 
 test("if the work fails and the model declines to answer the yes, they still hear that it failed", async () => {

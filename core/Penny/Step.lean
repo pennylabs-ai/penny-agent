@@ -475,21 +475,17 @@ def honour (a : Agent) (now : Time) (s : State) : State :=
     | .start fact => if agreedTo a fact s then some (perform a now (.start fact) s) else none
     | _ => none).getD s
 
-/-- What the model asks back about, as it was before its note and still is: if it takes something else
-down in the same breath, that is no other question than ours. They have to have heard words of its own.
+/-- What the model asks back about, as it was before its note. They have to have heard words of its own.
 What only the application can supply is no matter of yes or no. -/
 def askedBack (a : Agent) (before : List Known) (notes : Notes) (s : State) : List Input :=
   if !((s.talk.reverse.takeWhile fun x => x.who == .agent).any fun x => x.own) then [] else
   notes.asked.filterMap fun fact =>
     if ((a.find fact).map fun f => f.supplied).getD true then none else
-    (look before fact).bind fun k =>
-      let i : Input := { fact := fact, value := k.value, trust := k.trust }
-      if current [i] s.known then some i else none
+    (look before fact).map fun k => { fact := fact, value := k.value, trust := k.trust }
 
-/-- Takes note of what it asks back about. It can put off our question like that in three turns in a row. -/
+/-- Takes note of what it asks back about. It can put off our question like that three times in a row. -/
 def hold (new : Bool) (back : List Input) (s : State) : State :=
   if back.isEmpty then { s with rechecks := if new then 0 else s.rechecks }
-  else if !s.recheck.isEmpty then { s with recheck := back }
   else if s.rechecks < 3 then { s with recheck := back, rechecks := s.rechecks + 1 }
   else s
 
@@ -549,8 +545,7 @@ def wrapUp (a : Agent) (t : Thought) (s : State) : State :=
   let hanging := !gaps.isEmpty && !s.patient && !s.leaving && !t.muted
     && !(gaps.any fun x => t.asked.contains x)
     && (forgetful || !(gaps.any fun x => t.shown.contains x))
-  let vain := !t.muted && s.wants.any fun w =>
-    !t.wants.contains w && (plan a s w).any Todo.isStuck
+  let vain := s.wants.any fun w => !t.wants.contains w && (plan a s w).any Todo.isStuck
   if (hanging || vain) && !s.news && s.extra < 2 then
     { s with news := true, extra := s.extra + 1 }
   else s
