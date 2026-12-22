@@ -1,0 +1,218 @@
+import Penny.Proofs.Log
+import Penny.Proofs.Known
+
+/-!
+# Everything the engine does is one of a few changes
+
+`step` is long, because conversations are. But only a few things in it matter for safety. `Change`
+lists them, each with the condition under which it is made, and `step_changes` proves that a step is
+nothing but a series of these changes. The guarantees are then proved about them, one by one,
+and hold for whatever the rest of the engine is changed into, as long as `step_changes` does.
+-/
+
+namespace Penny
+
+/-- Nothing that a guarantee speaks of has changed. -/
+structure Same (s t : State) : Prop where
+  known : t.known = s.known := by rfl
+  runs : t.runs = s.runs := by rfl
+  failures : t.failures = s.failures := by rfl
+  talk : t.talk = s.talk := by rfl
+  question : t.question = s.question := by rfl
+  thought : t.thought = s.thought := by rfl
+  person : t.person = s.person := by rfl
+  nextId : t.nextId = s.nextId := by rfl
+  out : t.out = s.out := by rfl
+
+/-- Effects that say nothing, start nothing and ask nothing. -/
+def Effect.minor : Effect → Bool
+  | .forget _ | .close _ | .hush | .wake _ | .handoff _ | .leave => true
+  | _ => false
+
+/-- It broke, or we do not know: application code may have done something or not. -/
+def Outcome.unclear : Outcome → Bool
+  | .broke _ => true
+  | _ => false
+
+/-- The exact words of a fact, if it has any. -/
+def Fact.spoken (f : Fact) : Option Line :=
+  match f.how with
+  | .say line => some line
+  | .confirm line _ => some line
+  | _ => none
+
+/-- The same question, except that they may have replied to it. -/
+structure Question.like (p q : Question) : Prop where
+  turn : p.turn = q.turn := by rfl
+  text : p.text = q.text := by rfl
+  fact : p.fact = q.fact := by rfl
+  inputs : p.inputs = q.inputs := by rfl
+
+/-- A yes of the person. -/
+def Event.isYes : Event → Bool
+  | .pressed yes _ => yes
+  | .read _ reading => reading == .yes
+  | _ => false
+
+/-- The person has finished what they had to say. -/
+def Event.ends : Event → Bool
+  | .said _ _ _ | .pressed _ _ => true
+  | _ => false
+
+/-- The ways in which the engine learns something, other than by a yes. -/
+inductive Origin (a : Agent) (e : Event) (s : State) (k : Known) : Prop
+  /-- The model noted it, and never as more than what the person said. If it was picked, then it is
+  one of the choices. -/
+  | noted (f : Fact) (mem : f ∈ a.facts) (name : k.fact = f.name) (opens : f.open = true)
+      (trust : k.trust ≠ .verified)
+      (offered : ∀ list, f.how = .pick list → ∃ x ∈ s.known, x.fact = list
+        ∧ ∃ item ∈ x.value.items, k.value = item.value)
+  /-- Application code reported it. -/
+  | found (r : Run) (mem : r ∈ s.runs) (name : k.fact = r.fact) (first : s.out = [])
+      (event : e = .ran r.id (.ok k.value)) (real : r.aside = false)
+      (f : Fact) (how : a.find k.fact = some f) (work : f.work.isSome = true)
+      (trust : k.trust = .verified)
+  /-- They have heard all of a line that wants no yes. -/
+  | told (t : Turn) (mem : t ∈ s.talk) (saying : t.hearing = .saying)
+      (line : t.line = some k.fact) (first : s.out = []) (event : e = .heard t.id)
+      (f : Fact) (words : Line) (found : a.find k.fact = some f) (how : f.how = .say words)
+      (inputs : k.inputs = t.inputs) (trust : k.trust = .verified)
+  /-- The application supplied it. -/
+  | given (f : Fact) (found : a.find k.fact = some f) (how : f.how = .given)
+      (event : e = .told k.fact (some k.value)) (trust : k.trust = .verified)
+
+/-- A change, and how many times a yes of the person was taken in by it. -/
+inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
+  | other {s t : State} (same : Same s t) : Change a e 0 s t
+  | signal (s : State) (x : Effect) (minor : x.minor = true) :
+      Change a e 0 s { s with out := s.out ++ [x] }
+  | number (s : State) (n : Nat) (more : s.nextId ≤ n) : Change a e 0 s { s with nextId := n }
+  /-- The person starts or stops talking. They cannot start after we have said something. -/
+  | person (s : State) (b : Bool) (first : b = true → ∀ id text, Effect.say id text ∉ s.out)
+      (last : b = false → e.ends = true) :
+      Change a e 0 s { s with person := b }
+  /-- Exact words. If they are a line of the configuration, they are just that, filled in. -/
+  | say (s : State) (t : Turn) (silent : s.person = false)
+      (exact : ∀ name, t.line = some name → ∃ f line, a.find name = some f
+        ∧ f.spoken = some line ∧ t.text = fill line t.inputs
+        ∧ t.core = fill (gist line) t.inputs) :
+      Change a e 0 s { s with talk := s.talk ++ [t], out := s.out ++ [.say t.id t.text] }
+  /-- Words of the model. -/
+  | voice (s : State) (id : Nat) (text : String) (silent : s.person = false) :
+      Change a e 0 s { s with out := s.out ++ [.say id text] }
+  /-- What was said is added to, heard, cut off or left out. Our exact words stay what they were for
+  as long as they are on their way. -/
+  | talk (s : State) (ts : List Turn)
+      (old : ∀ t ∈ ts, t.hearing = .saying → t.line = none ∨ t ∈ s.talk) :
+      Change a e 0 s { s with talk := ts }
+  /-- Application code is started, with values that meet all its needs. If one is only supposed, it is
+  not passed off as verified. If the code changes something, then these are all values that we know,
+  a yes among them is used up, and no earlier start of it is still open. -/
+  | launch (s : State) (f : Fact) (r : Run) (known : List Known) (found : a.find f.name = some f)
+      (id : r.id = s.nextId) (name : r.fact = f.name) (new : r.late = false) (met : f.metBy r.inputs = true)
+      (real : ∀ i ∈ r.inputs, i.trust = .verified →
+        ∃ k ∈ s.known, k.fact = i.fact ∧ k.value = i.value ∧ k.trust = .verified)
+      (acts : f.acts = true →
+        r.aside = false ∧ r.inputs = agreed a s.known (f.gather s.known)
+        ∧ known = forget s.known ((r.inputs.filter fun i => a.isConfirm i.fact).map fun i => i.fact)
+        ∧ (∀ x ∈ s.runs, x.fact = f.name → x.aside = true ∨ x.late = true)
+        ∧ ∀ x ∈ s.failures, x.fact = f.name → x.broke = false)
+      (looks : f.acts = false → known = s.known) :
+      Change a e 0 s
+        { s with
+          nextId := s.nextId + 1
+          runs := s.runs ++ [r]
+          known := known
+          out := s.out ++ [.run r.id f.name r.inputs] }
+  /-- Runs end, run late or fail. Only a clear answer makes one go without a trace. -/
+  | runs (s : State) (runs : List Run) (failures : List Failure)
+      (old : ∀ r ∈ runs, ∃ x ∈ s.runs, x.id = r.id ∧ x.fact = r.fact ∧ x.inputs = r.inputs)
+      (named : ∀ x ∈ failures, (∃ y ∈ s.failures, y.id = x.id ∧ y.fact = x.fact)
+        ∨ ∃ r ∈ s.runs, r.id = x.id ∧ r.fact = x.fact)
+      (kept : ∀ r ∈ s.runs, r.aside = false → r.late = false → a.isAct r.fact = true →
+        (∃ x ∈ runs, x.id = r.id ∧ x.fact = r.fact ∧ x.aside = false ∧ x.late = false)
+        ∨ (∃ x ∈ failures, x.id = r.id ∧ x.broke = true)
+        ∨ (s.out = [] ∧ ∃ o, e = .ran r.id o ∧ o.unclear = false))
+      (stuck : ∀ x ∈ s.failures, x.broke = true →
+        (∃ y ∈ failures, y.id = x.id ∧ y.broke = true)
+        ∨ (s.out = [] ∧ ∃ o, e = .ran x.id o ∧ o.unclear = false)) :
+      Change a e 0 s { s with runs := runs, failures := failures }
+  | learn (s : State) (k : Known) (origin : Origin a e s k) :
+      Change a e 0 s { s with known := learn s.known k }
+  | forget (s : State) (keep : Known → Bool) :
+      Change a e 0 s { s with known := s.known.filter keep }
+  /-- The model is asked. If they have replied to a question, that is read by itself. -/
+  | think (s : State) (t : Thought) (prompt : Prompt) (x : Option Exchange) (unread : t.reading = none)
+      (question : ∀ q, t.question = some q → a.wantsButton q.fact = false
+        ∧ ∃ p reply, s.question = some p ∧ q.like p ∧ x = some { question := q.text, reply := reply }) :
+      Change a e 0 s { s with thought := some t, out := s.out ++ [.think t.id prompt x] }
+  | unthink (s : State) : Change a e 0 s { s with thought := none }
+  | mind (s : State) (t u : Thought) (thought : s.thought = some t) (id : u.id = t.id)
+      (question : u.question = t.question ∨ u.question = none)
+      (reading : u.reading = t.reading) :
+      Change a e 0 s { s with thought := some u }
+  /-- How their reply was read. -/
+  | read (s : State) (t : Thought) (reading : Reading) (thought : s.thought = some t)
+      (first : s.out = []) (event : e = .read t.id reading) (unread : t.reading = none) :
+      Change a e (if e.isYes then 1 else 0) s
+        { s with thought := some { t with reading := some reading } }
+  /-- They heard all the values in a line that wants a yes, so it is a question now. -/
+  | put (s : State) (t : Turn) (q : Question) (f : Fact) (line : Line) (button : Bool)
+      (mem : t ∈ s.talk) (saying : t.hearing = .saying) (first : s.out = [])
+      (event : (e = .heard t.id ∧ q.text = t.text)
+        ∨ (e = .cut t.id q.text ∧ Text.has q.text t.core = true))
+      (is : t.line = some q.fact) (found : a.find q.fact = some f) (how : f.how = .confirm line button)
+      (turn : q.turn = t.id) (inputs : q.inputs = t.inputs) :
+      Change a e 0 s { s with question := some q }
+  | replied (s : State) (p q : Question) (question : s.question = some p) (like : q.like p) :
+      Change a e 0 s { s with question := some q }
+  | unask (s : State) : Change a e 0 s { s with question := none }
+  /-- A yes from a button. -/
+  | pressed (s : State) (q : Question) (k : Known) (question : s.question = some q)
+      (event : e = .pressed true q.turn) (fact : k.fact = q.fact) (inputs : k.inputs = q.inputs)
+      (trust : k.trust = .verified) (soft : k.firm = false) :
+      Change a e 1 s { s with question := none, known := learn s.known k }
+  /-- A yes that was read. -/
+  | agreed (s : State) (t : Thought) (q : Question) (k : Known) (thought : s.thought = some t)
+      (question : t.question = some q) (yes : t.reading = some .yes)
+      (fact : k.fact = q.fact) (inputs : k.inputs = q.inputs) (trust : k.trust = .heard)
+      (soft : k.firm = false) :
+      Change a e 0 s
+        { s with
+          question := none
+          thought := some { t with question := none }
+          known := learn s.known k }
+
+/-- A series of changes, and how many yeses it takes in. -/
+inductive Changes (a : Agent) (e : Event) : Nat → State → State → Prop
+  | refl (s : State) : Changes a e 0 s s
+  | tail {m n : Nat} {s t u : State} (cs : Changes a e m s t) (c : Change a e n t u) :
+      Changes a e (m + n) s u
+
+namespace Changes
+
+variable {a : Agent} {e : Event}
+
+theorem trans {m n : Nat} {s t u : State} (h : Changes a e m s t)
+    (k : Changes a e n t u) : Changes a e (m + n) s u := by
+  induction k with
+  | refl => exact h
+  | tail _ c ih => rw [← Nat.add_assoc]; exact .tail (ih h) c
+
+theorem one {n : Nat} {s t : State} (c : Change a e n s t) : Changes a e n s t := by
+  have := Changes.tail (.refl s) c
+  rwa [Nat.zero_add] at this
+
+theorem same {s t : State} (h : Same s t) : Changes a e 0 s t := one (.other h)
+
+theorem then_ {m : Nat} {s t u : State} (h : Changes a e m s t) (k : Changes a e 0 t u) :
+    Changes a e m s u := trans h k
+
+theorem first {m : Nat} {s t u : State} (h : Changes a e 0 s t) (k : Changes a e m t u) :
+    Changes a e m s u := by
+  have := trans h k
+  rwa [Nat.zero_add] at this
+
+end Changes
+
+end Penny

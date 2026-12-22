@@ -365,6 +365,8 @@ export function makeTurn(init: Init<Turn, "id" | "who" | "plain" | "hearing" | "
 export interface Question {
   /** The turn in which it was put. */
   readonly turn: number;
+  /** What they heard of it. */
+  readonly text: string;
   readonly fact: string;
   readonly inputs: readonly Input[];
   /** They have said something since. Whether that was a yes is for a model to read. */
@@ -1577,17 +1579,13 @@ export function wantLines(a: Agent, s: State): readonly string[] {
 }
 
 /** The words in which a question was put. */
-export function questionText(q: Question, s: State): string {
-  return mapSome(s.talk.find((t) => t.id === q.turn) ?? null, (t2) => t2.text) ?? "";
-}
-
 export function questionLines(a: Agent, s: State): readonly string[] {
   if (s.question === null) {
     return [];
   }
   const q = s.question;
   return [
-    `The engine asked them: "${questionText(q, s)}"`,
+    `The engine asked them: "${q.text}"`,
     !q.replied
       ? "They have not answered yet."
       : agentWantsButton(a, q.fact)
@@ -1720,7 +1718,7 @@ export function answered(a: Agent, s: State): Question | null {
 /** The question and what they said since, for a separate reading. */
 export function questionExchange(q: Question, s: State): Exchange {
   return {
-    question: questionText(q, s),
+    question: q.text,
     reply: s.talk.filter((t) => turnAnswers(t, q.turn)).map((t2) => t2.text).join(" ")
   };
 }
@@ -2190,7 +2188,20 @@ export function perform(a: Agent, now: Time, m: Move, s: State): State {
     }
     case "report": {
       const news = m.news;
-      const src = utter(news, s);
+      const src = utter(
+        {
+          ...news,
+          id: 0,
+          who: "agent",
+          plain: "",
+          hearing: "heard",
+          line: null,
+          inputs: [],
+          receipt: true,
+          seen: null
+        },
+        s
+      );
       return { ...src, receipts: s.receipts.slice(1) };
     }
     case "close": {
@@ -2575,7 +2586,7 @@ export function isLast(t: Turn, s: State): boolean {
  */
 export function ask(t: Turn, f: Fact, s: State): State {
   const replied = s.talk.some((x) => turnAnswers(x, t.id));
-  const q: Question = { turn: t.id, fact: f.name, inputs: t.inputs, replied };
+  const q: Question = { turn: t.id, text: t.text, fact: f.name, inputs: t.inputs, replied };
   const s2: State = { ...s, asked: [...s.asked, q] };
   if (!isLast(t, s2)) {
     return s2;
@@ -2587,7 +2598,10 @@ export function ask(t: Turn, f: Fact, s: State): State {
   return { ...s2, question: q };
 }
 
-/** They have heard all of a line, or, if `all` is not set, the part that matters. */
+/**
+ * They have heard all of a line, or, if `all` is not set, the part that matters. The text of `t` is
+ * what they heard.
+ */
 export function reached(a: Agent, now: Time, t: Turn, all: boolean, s: State): State {
   const f = mapSome(t.line, (name): Fact | null => agentFind(a, name));
   if (f === null) {
@@ -2662,7 +2676,7 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
     receipts: t2.receipt && !through ? [...s.receipts, t2] : s.receipts,
     unanswered: s.unanswered || text === ""
   };
-  const s3: State = through ? reached(a, now, t2, false, s2) : s2;
+  const s3: State = through ? reached(a, now, { ...t2, text }, false, s2) : s2;
   return s3.person || s3.unread ? s3 : resume(a, now, s3);
 }
 

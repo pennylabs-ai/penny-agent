@@ -30,7 +30,7 @@ const defaults: Record<string, unknown> = {
   Run: core.makeRun({ id: 0, fact: "f", inputs: [], since: 0 }),
   Failure: core.makeFailure({ id: 0, fact: "f", inputs: [], reason: "r" }),
   Turn: core.makeTurn({ id: 0, who: "agent", text: "t" }),
-  Question: core.makeQuestion({ turn: 0, fact: "f", inputs: [] }),
+  Question: core.makeQuestion({ turn: 0, text: "t", fact: "f", inputs: [] }),
   Note: core.makeNote({ fact: "f", value }),
   Notes: core.makeNotes({}),
   Thought: core.makeThought({ id: 0, since: 0 }),

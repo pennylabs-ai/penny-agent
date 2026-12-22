@@ -107,6 +107,8 @@ thing we said, because a later "yes" may be meant for something else. -/
 structure Question where
   /-- The turn in which it was put. -/
   turn : Nat
+  /-- What they heard of it. -/
+  text : String
   fact : String
   inputs : List Input
   /-- They have said something since. Whether that was a yes is for a model to read. -/

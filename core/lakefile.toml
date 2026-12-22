@@ -1,8 +1,8 @@
 name = "penny"
 version = "0.1.0"
-defaultTargets = ["Penny", "Render"]
+defaultTargets = ["Penny", "Proofs", "render", "traces"]
 
-# The agent core: definitions and proofs.
+# The agent core.
 [[lean_lib]]
 name = "Penny"
 
@@ -15,6 +15,10 @@ globs = ["Render.+"]
 [[lean_lib]]
 name = "Conformance"
 globs = ["Conformance.+"]
+
+# The guarantees, and a check that they rest on nothing but Lean's standard axioms.
+[[lean_lib]]
+name = "Proofs"
 
 [[lean_exe]]
 name = "render"

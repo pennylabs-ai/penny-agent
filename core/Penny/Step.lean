@@ -311,7 +311,9 @@ def perform (a : Agent) (now : Time) (m : Move) (s : State) : State :=
       | .say line => tell f line s
       | .confirm line _ => tell f line s
       | _ => s
-  | .report news => { utter news s with receipts := s.receipts.drop 1 }
+  | .report news =>
+    { utter { text := news.text, core := news.core, receipt := true } s with
+      receipts := s.receipts.drop 1 }
   | .close want =>
     { s with wants := s.wants.filter fun w => w != want, news := true, due := true }
 
@@ -531,14 +533,16 @@ def isLast (t : Turn) (s : State) : Bool :=
 is read now. -/
 def ask (t : Turn) (f : Fact) (s : State) : State :=
   let replied := s.talk.any fun x => x.answers t.id
-  let q : Question := { turn := t.id, fact := f.name, inputs := t.inputs, replied := replied }
+  let q : Question :=
+    { turn := t.id, text := t.text, fact := f.name, inputs := t.inputs, replied := replied }
   let s := { s with asked := s.asked ++ [q] }
   if !isLast t s then s
   else if replied then
     { dropThought s with question := some q, unread := true, news := true }
   else { s with question := some q }
 
-/-- They have heard all of a line, or, if `all` is not set, the part that matters. -/
+/-- They have heard all of a line, or, if `all` is not set, the part that matters. The text of `t` is
+what they heard. -/
 def reached (a : Agent) (now : Time) (t : Turn) (all : Bool) (s : State) : State :=
   match t.line.bind a.find with
   | none => s
@@ -581,7 +585,7 @@ def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : Stat
           else s.talk.map fun x =>
             if x.id == id && x.hearing == .saying then { x with hearing := .cut, text := text }
             else x }
-    let s := if through then reached a now t false s else s
+    let s := if through then reached a now { t with text := text } false s else s
     if s.person || s.unread then s else resume a now s
 
 /-- What work changes, unless the author says: whatever was looked up and can be seen. -/

@@ -357,7 +357,7 @@ def defaults : Json := Json.mkObj [
   ("Run", wire ({ id := 0, fact := "f", inputs := [], since := 0 } : Run)),
   ("Failure", wire ({ id := 0, fact := "f", inputs := [], reason := "r" } : Failure)),
   ("Turn", wire ({ id := 0, who := .agent, text := "t" } : Turn)),
-  ("Question", wire ({ turn := 0, fact := "f", inputs := [] } : Question)),
+  ("Question", wire ({ turn := 0, text := "t", fact := "f", inputs := [] } : Question)),
   ("Note", wire ({ fact := "f", value := { data := "d", text := "t" } } : Note)),
   ("Notes", wire ({} : Notes)),
   ("Thought", wire ({ id := 0, since := 0 } : Thought)),

@@ -122,14 +122,11 @@ def wantLines (a : Agent) (s : State) : List String :=
     ["They want " ++ a.aboutOf w ++ "."] ++ (plan a s w).filterMap fun t => t.describe a
 
 /-- The words in which a question was put. -/
-def Question.text (q : Question) (s : State) : String :=
-  ((s.talk.find? fun t => t.id == q.turn).map fun t => t.text).getD ""
-
 def questionLines (a : Agent) (s : State) : List String :=
   match s.question with
   | none => []
   | some q =>
-    ["The engine asked them: \"" ++ q.text s ++ "\"",
+    ["The engine asked them: \"" ++ q.text ++ "\"",
      if !q.replied then "They have not answered yet."
      else if a.wantsButton q.fact then
        "Only the button on their screen counts as a yes. If they agreed in words, ask them to press it. The engine repeats its question."
@@ -200,7 +197,7 @@ def answered (a : Agent) (s : State) : Option Question :=
 
 /-- The question and what they said since, for a separate reading. -/
 def Question.exchange (q : Question) (s : State) : Exchange :=
-  { question := q.text s
+  { question := q.text
     reply := " ".intercalate
       ((s.talk.filter fun t => t.answers q.turn).map fun t => t.text) }
 
