@@ -96,8 +96,8 @@ wrong or manipulated, a person who lies, replies that come late or twice.
 - **One yes, one act.** There are never more acts started on a yes than there were yeses.
 - **No blind repeats.** If an act may have happened, because it failed halfway or timed out, it is not started again.
 - **Real choices.** What was picked is one of the items your code offered.
-- **Nothing outdated.** When a value changes, everything that was made from it stops counting, and your code no longer
-  gets it.
+- **Nothing outdated.** When a value changes, everything that was looked up or noted for it stops counting, and your code
+  no longer gets it. Only work that is done stays done.
 - **Your last word.** What your application supplies or takes back holds. Nothing that is said brings back an old value.
 - **Secrets.** At any moment the model would be shown the same if a secret value were another one, or if other words were
   written in reference text that is locked. It can learn that a secret is known, whether it met a condition, and whether

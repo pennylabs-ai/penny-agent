@@ -83,15 +83,17 @@ the second time. Every prompt and every word that is said has to be the same.
 **That finished work is not done again unasked.** It is proved that an act is not started again before its last start
 was answered. After a "done", the model may note once more that they want it, an act in `always` may have its values
 looked up again, or your application may supply another value because of what was done. That none of this does the work a
-second time is tested.
+second time is tested. If it has been done for other values in between, it is done again, because the second may have
+undone the first.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
 own. A third random test plays 300 conversations with somebody who wants a table and answers what they are asked, while
-now and then the voice drops out, they cough, or a call fails. The application reports what the work has changed, and
-sometimes that they have signed a form on their screen. The model in it is a program that does what a good one would, and
-sometimes it asks back before it takes down a correction. Everybody has to get an answer to everything they ask, and the table if they say yes, without long silences and
-without hearing the same thing over and over. This shows what the engine does. It does not show how well a real model
-plays its part.
+now and then the voice drops out, they cough, or a call fails. The application reports what the work has changed,
+sometimes that they have signed a form on their screen, and sometimes every few seconds how many seats are free. The
+model in it is a program that does what a good one would, and sometimes it asks back before it takes down a correction.
+Everybody has to get an answer to everything they ask, and the table if they say yes, without long silences and without
+hearing the same thing over and over. This shows what the engine does. It does not show how well a real model plays its
+part.
 
 ## What is neither
 

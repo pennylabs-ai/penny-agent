@@ -240,7 +240,7 @@ export function act<T = true, N extends Needs = {}>(
   const made: Made = { how: "run", act: true, work, done, changes };
   const limits = secret ? { secret } : {};
   if (confirm === false) return fact(about, made, { ...limits, needs });
-  const agreed = fact<true>(`their yes to: ${about}`, { how: "confirm", line: confirm, button }, { needs });
+  const agreed = fact<true>(about, { how: "confirm", line: confirm, button }, { needs });
   return fact(about, made, { ...limits, needs: { ...needs, [consent]: agreed } });
 }
 
@@ -291,8 +291,9 @@ export const atLeast = (fact: Fact<number>, limit: number): Condition<number> =>
   when(fact, { kind: "atLeast", limit: limitOf(limit) });
 
 /** `either({ approval }, { discount: atMost(discount, 10) })`. Everything inside one way must hold.
- * If none of them holds yet, the first that is still open is pursued. A way on which they would have
- * to take something back, or that waits for your application, comes after those. */
+ * If none of them holds yet, the engine goes for the way that they are on, or else for the first that is
+ * still open. A way on which they would have to take something back, or that waits for your application,
+ * comes after those. */
 export const either = <W extends readonly Way[]>(...ways: W): Either<W> => ({ ways });
 
 export interface AgentOptions {

@@ -113,9 +113,19 @@ const price = lookup("the price of the visit", {
 
 There is no "not known". A missing value never opens anything. Limits compare to four decimals.
 
-With `either`, the engine goes for the way that they are on: the one that the model last noted something for, or asked
-them about. Otherwise it goes for the first that is still open. A way on which they would have to take something back, or that waits for your
-application, comes after those. So put the one you prefer first.
+With `either`, the engine goes for the way that they are on: the one that the model last asked them about, or noted
+something for. Otherwise it goes for the first that is still open. A way on which they would have to take something back,
+or that waits for your application, comes after those. So put the one you prefer first.
+
+Once they have given everything for one way, that way holds, and the engine does not wonder about the other. If they
+should be able to change their mind, ask them which way it is, and need that in both:
+
+```ts
+const how = ask("whether to deliver it or have them collect it", { as: oneOf("deliver", "collect") });
+const address = ask("the address to deliver to");
+const shop = ask("the shop where they want to collect it");
+export const place = either({ how: is(how, "deliver"), address }, { how: is(how, "collect"), shop });
+```
 
 In a line and in `do`, an `either` goes by the name that you give it, because you cannot know which of its facts will be
 there. Choose facts that read well in that line. A `yesNo`, for example, reads as "yes" or "no". None of them can be
@@ -131,7 +141,7 @@ export const rent = act("rent a bike", {
 ```
 
 Needs also say what belongs together. If `solution` needs `problem`, then for another problem they have to give another
-solution, in new words. Nothing outlives the values it was made from.
+solution, in new words. Nothing outlives the values it was made from, except [work that is done](#acts).
 
 A `pick` is an exception for its own list: when that is looked up again, what they said before may still pick from the
 new one. If a choice should not carry over, say what it belongs to: `pick("which visit", { visits }, { needs: { patient } })`.
@@ -225,23 +235,26 @@ const cancel = act("cancel a visit", {
   secret ones. If the act used a choice from one of them, that choice is gone as well: whoever has cancelled a visit has
   to say which one to cancel next. An act that comes before the main one, such as a deposit before a rental, should not
   take their choice away. Give it `changes: []`, or name only what it does change. A `given` need not be in it: when your
-  application supplies another value after the act, like the new balance, the act stays done, unless that value is `chosen`.
+  application supplies another value after the act, like the new balance, the act stays done, unless that value is
+  `chosen`. A choice from a list that is a `given` is only used up if `changes` names that list.
 - `tries` and `limit` work as for a lookup.
 
 If an act throws, or takes longer than `limit`, nobody knows whether it happened. The engine does not start it again in
 this conversation, unless your code still answers with a no, and the model tells them. To say that it certainly did not
-happen, use `no("…")`. After a no it is not tried again by itself, also not because your application reports another value.
-It is tried again if they change something or ask for it, as often as `tries` allows.
+happen, use `no("…")`. After a no it is not tried again by itself, also not because your application or a lookup says
+something else by then. It is tried again if they change something or ask for it, as often as `tries` allows.
 
 What is done is not done again for the same values, unless they ask for it and say yes to it again. So whatever people may
-order twice needs a `confirm` line.
+order twice needs a `confirm` line. The engine compares with the last time only: if an address is changed to a second one
+and back, it has to be changed twice. The same would go for a deposit without a `confirm` line, for one bike, another, and
+the first one again. If that would hurt, let `do` find out whether it was paid already.
 
 A yes counts for all the values that the act needs, also those that the question does not mention. If one of them changes
 before the act has started, the question is put again. So a value that changes all the time, like the number of free
 seats, is better kept behind a lookup, such as "whether there is room for them".
 
- If they answer with something else ("is there a fee?"), the model answers, and then the question is put again. It
-is put three times at most, until they ask for it anew.
+If they answer with something else ("is there a fee?"), the model answers, and then the question is put again. It is put
+three times at most, until they ask for it anew.
 
 ## Exact words and locked text
 
@@ -401,7 +414,7 @@ What `speak` returns has to be a beginning of the text that it was given, in the
 encoding of the same letters, emoji and invisible characters do not matter. If your provider reports "eight thirty" for
 "8:30", work out how far that is in the text, because from the first difference on nothing counts as heard. If it cannot
 say what was heard, return less rather than more. What is reported as heard counts as heard. What was not heard is said
-again, three times in a row at most, and then not before they have said something.
+again, three times in a row at most, and then not before they have said something, or have heard something else.
 
 ## Models
 

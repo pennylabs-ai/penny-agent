@@ -77,9 +77,12 @@ would be a nuisance. If the list is looked up again and says something else, the
 they said before. It needs a new quote only if something else that the `pick` needs has changed, or if an act was done
 with that choice.
 
-Finished acts are different. What is done stays done when something is forgotten, or when your application supplies
-another value: a balance changes because it was paid. It no longer counts for a want when the person has given another
-value for it, or has chosen another one in your application, if the fact says that they choose it there.
+Finished acts are different. What is done stays done when something is forgotten, when your application supplies another
+value, or when a lookup finds something else: a balance changes because it was paid. It no longer counts for a want when
+the person has given another value for it, or has chosen another one in your application, if the fact says that they
+choose it there. For this the engine keeps what an act was made from all the way down, to what was said, noted or
+supplied. What your code or the person has said no to is treated alike. It is no new question because the number behind
+it has changed.
 
 ## Working backwards
 
@@ -92,11 +95,15 @@ Each is a fact that something else needs.
 People can want several things at once. The most recent want that can still be had comes first, and what was under it
 comes back when it is done. That is how a conversation returns from a side track.
 
+Of several ways in an `either` it follows the one that they are on. The model shows that with its notes: it asks for
+something that only this way needs, or writes it down, also if it is needed only for a lookup on that way.
+
 ## A yes
 
 A yes to an act is itself a fact, with the values it is about as its inputs. It comes about like this:
 
-1. Everything else that the act needs is there, and the person is not waiting for an answer.
+1. Everything else that the act needs is there, and the person is not waiting for an answer. If something is just being
+   done that changes what the question is about, such as the list that they chose from, it waits for that.
 2. The engine says the confirm line, with the values filled in.
 3. The output reports that it was heard. If they talked over it before the last value, it was not, and it is put again
    later.
@@ -110,6 +117,9 @@ A yes to an act is itself a fact, with the values it is about as its inputs. It 
 The yes is used up by the act that it starts. If anything it was about changes before that, it no longer counts. If the
 person says something else first, it is gone. And a "yes" that comes after we have talked about something else is no
 answer to the question before that: it is asked again.
+
+After a no the question is not put again until they ask for it after all, or give another value. The model is told, also
+if they first say something else.
 
 If the call to the model fails while a reply is being read, or somebody coughs, the question stays open and their reply
 is read again. After three questions without a clear yes or no the engine stops asking by itself, but not before it has
@@ -149,16 +159,19 @@ the model is shown it in another form, so a text that it reads out cannot pass f
 A correction may be noted late, for example after the model has asked back. Any words that they have said since the old
 value was noted are good for a new one. Older words are not, or else a quote could bring back what has been corrected.
 While the model asks back ("Fifty, do you mean?"), the engine does not put its own question about the old value behind
-that, since "exactly" could be taken for a yes to it. It waits until they say something, or until your application
-supplies another value, at most three times in a row. It knows this from `asked`, so it depends on the model to list it.
+that, since "exactly" could be taken for a yes to it. It waits until they say something, at most three times in a row.
+If your application supplies what was lacking meanwhile, the model is called, and says whether it is still waiting for
+their answer. The engine knows this from `asked`, so it depends on the model to list it.
 
-A note that says again what is known already changes nothing and starts nothing. It is different when people *ask* again.
+A note that says again what is known already changes nothing. If they have said it again because a lookup or an act came
+to nothing, that is tried once more. It is different when people *ask* again.
 Then what they want comes first once more, what did not work is tried again, and an act with a `confirm` line can be done
 another time, after a new yes. If they have said nothing since, the model is told that it is done already, and to ask them
 first. If the act used up a choice of theirs, they are asked which one it is to be now.
 
 A yes and a new wish can come in one sentence: "Yes, and the check-up as well." Then what they agreed to is started
-first, with the values of the question, and only then the new choice is written down.
+first, with the values of the question, and only then the new choice is written down. If they add something that did not
+work before ("and try the other one again"), that counts as well.
 
 Whatever the model does, it is called at most eight times in a row while the person says nothing and your application
 supplies nothing that changes what there is to do. On a voice, a check-in after a long silence is one more call each time,
@@ -191,8 +204,8 @@ Most of the time it does not come to that:
 - If a call to the model fails, it is made once more, and after that `fallback` is said. If the provider declines a
   request, asking the same again would not help. So `fallback` is said at once, and the model no longer sees the words
   that it was about. Some providers would otherwise decline everything that follows as well. If their words were read as
-  a yes by then, the engine goes ahead, and nobody has to say anything again. Whatever else they said with that yes is
-  lost.
+  a yes by then, the engine goes ahead, and nobody has to say that again. What else they said with it is lost if it was
+  declined. If the calls failed, the model is asked about it again, twice at most.
 
 A filler is worth little when an answer is fast, and something when it is slow. In a study with 54 people and virtual
 agents, natural fillers made delays of 4 and 6.5 seconds feel shorter, and made no difference at 1.5 seconds

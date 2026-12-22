@@ -248,13 +248,11 @@ def Fact.open (f : Fact) : Bool :=
   | .pick _ => true
   | _ => false
 
-/-- It comes from the person or the application. What a lookup found or the model worked out does
-not: that may come out differently each time, without anyone wanting something else. -/
-def Fact.given (f : Fact) : Bool :=
+/-- The model works it out. That may come out differently each time, without anyone wanting something
+else. -/
+def Fact.guessed (f : Fact) : Bool :=
   match f.how with
-  | .given => true
-  | .ask => true
-  | .pick _ => true
+  | .infer => true
   | _ => false
 
 /-- Only the application can supply it. -/
@@ -266,10 +264,6 @@ def Fact.supplied (f : Fact) : Bool :=
 /-- It becomes something else without anybody wanting something else, like a balance after a payment. -/
 def Fact.drifts (f : Fact) : Bool :=
   f.supplied && !f.chosen
-
-/-- As many ways to meet a need of `f` have to do with `fact`. -/
-def Fact.uses (f : Fact) (fact : String) : Nat :=
-  ((f.allNeeds.flatMap fun group => group).filter fun way => way.any fun n => n.fact == fact).length
 
 def Agent.isAct (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.acts).getD false
@@ -286,6 +280,21 @@ def Agent.leads (a : Agent) : Nat → String → String → Bool
   | fuel + 1, name, fact =>
     name == fact || (((a.find name).map fun f => f.needed).getD []).any fun n => a.leads fuel n fact
 
+/-- Deep enough for everything, because `needs` has no cycles. -/
+def Agent.depth (a : Agent) : Nat := a.facts.length + 1
+
+/-- This way has to do with `fact`, directly or through what it needs. -/
+def Agent.covers (a : Agent) (fact : String) (way : Way) : Bool :=
+  way.any fun n => a.leads a.depth n.fact fact
+
+/-- What work changes, unless the author says: whatever was looked up and can be seen. -/
+def Agent.visible (a : Agent) : List String :=
+  (a.facts.filter fun f => f.work.isSome && !f.acts && !f.secret).map fun f => f.name
+
+/-- What is out of date once this work is done. -/
+def Work.outdates (w : Work) (a : Agent) : List String :=
+  w.changes.getD a.visible
+
 /-- It concerns the person: they can ask for it, or it is something that the model is to know. -/
 def Fact.shows (f : Fact) (a : Agent) : Bool :=
   match f.how with
@@ -294,9 +303,8 @@ def Fact.shows (f : Fact) (a : Agent) : Bool :=
 
 /-- Only acts that go on quietly in the background have a use for it. -/
 def Agent.quiet (a : Agent) (fact : String) : Bool :=
-  let fuel := a.facts.length + 1
-  (a.always.any fun w => a.isAct w && a.leads fuel w fact)
-    && !a.facts.any fun f => f.shows a && a.leads fuel f.name fact
+  (a.always.any fun w => a.isAct w && a.leads a.depth w fact)
+    && !a.facts.any fun f => f.shows a && a.leads a.depth f.name fact
 
 /-- Unless we know better, it is a secret. -/
 def Agent.isSecret (a : Agent) (fact : String) : Bool :=

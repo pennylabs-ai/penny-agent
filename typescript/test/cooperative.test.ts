@@ -57,8 +57,12 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const repeats = r.chance(0.4);
   /** This model asks back before it takes down a correction. */
   const doubts = r.chance(0.3);
+  /** When this model gets another turn, it does not say by itself that its question is still open. */
+  const forgets = r.chance(0.5);
   /** For a table they have to sign a form on their screen. The application says when they have. */
   const signs = r.chance(0.3);
+  /** The number of free seats changes all the time. That there is room for them does not. */
+  const ticks = r.chance(0.4);
   const slowReader = r.chance(0.5);
   const quiet = speech && r.chance(0.8) ? 9000 : 0;
   /** How long they put up with silence. */
@@ -121,7 +125,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
 
   const starts = (text: string) => {
     if (talking) fail("it talks while the person is talking");
-    counts("it talks", 12);
+    counts("it talks", 20);
     playing = { text, since: clock.now() };
   };
   const hears = (text: string, length = text.length) => {
@@ -225,9 +229,10 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     if (r.chance(0.6)) await takes(r.below(2000)); // It takes its notes.
     const input = {
       facts, suppose, bye,
-      asked: sign ? ["signed"] : question === "" ? [] : [offered.length > 0 && !doubt ? "time" : "guests"],
+      asked: sign ? ["signed"] : question === "" || (doubt && forgets && messages.at(-1)!.text.includes(question) && !/broke off/.test(situation)) ? []
+        : [offered.length > 0 && !doubt ? "time" : "guests"],
       // What they turned down is wanted after all if they give something else for it.
-      want: open || (repeats && newest.includes("book"))
+      want: open || ((repeats || fresh) && newest.includes("book"))
         || ((moves || picks) && /They said no to|They were asked three times/.test(situation)) ? "book" : undefined,
     };
     if (!signal.aborted) note(`      ${JSON.stringify(input)}`);
@@ -260,13 +265,19 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const lines = given<number>("how many lines the log has");
   const tells = (fact: string, value: number) => void clock.at(clock.now() + r.below(3000), () => talk.tell(fact, value));
   let written = 0;
+  const room = lookup("whether there is room for them", {
+    needs: { guests, seats }, do: async ({ guests, seats }) => (await clock.sleep(r.below(500)), guests <= seats),
+  });
+  const tick = (free: number): void => void clock.at(clock.now() + 1000 + r.below(6000), () => {
+    if (!over()) tick((talk.tell("seats", free), free === 50 ? 99 : free - 1));
+  });
   const form = given<boolean>("that they have signed the form on their screen");
   const book = act("book a table", {
-    needs: { guests, time, price, seats, ...(signs && { signed: form }) },
+    needs: { guests, time, price, ...(ticks ? { room } : { seats }), ...(signs && { signed: form }) },
     confirm: "A table for {guests} at {time} for {price}. Shall I book it?",
     changes: [], // Or else the list would be out of date, and the text behind it locked again.
-    do: ({ guests, time, seats }) => {
-      tells("seats", seats - guests);
+    do: ({ guests, time }) => {
+      if (!ticks) tells("seats", 100 - guests);
       if (booked || yes !== table(guests, time)) fail(`it books ${guests} at ${time} without a yes to that`);
       if (signs && !signed) fail("it books, and they have not signed");
       booked = true;
@@ -416,6 +427,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const over = () => left || failure !== "";
   const turns = 3 + r.below(8);
   talk.begin();
+  if (ticks) tick(99);
   for (let i = 0; !over(); i++) {
     if (i > 50) fail("they never get what they want");
     // Mostly they wait until they have heard everything. Sometimes they cough or talk over it.

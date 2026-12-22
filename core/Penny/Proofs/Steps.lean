@@ -487,7 +487,7 @@ theorem blocked_not_start {f : Fact} {w : Work} {s : State} {n : String} :
   all_goals simp
 
 theorem todoLine_not_start {f : Fact} {s : State} {n : String} :
-    Todo.start n ∉ todoLine f s := by
+    Todo.start n ∉ todoLine a f s := by
   unfold todoLine
   repeat' split
   all_goals simp
@@ -514,7 +514,7 @@ theorem settledWork_not_start {f : Fact} {s : State} {n : String} :
     · exact blocked_not_start
   · simp
 
-theorem finalStep_start {f : Fact} {s : State} {n : String} (h : Todo.start n ∈ finalStep f s) :
+theorem finalStep_start {f : Fact} {s : State} {n : String} (h : Todo.start n ∈ finalStep a f s) :
     n = f.name := by
   unfold finalStep at h
   split at h
@@ -647,14 +647,16 @@ theorem nextMove_start {s : State} {n : String} (h : nextMove a s = some (.start
       · cases hm
 
 theorem tell_changes (f : Fact) (found : a.find f.name = some f) (line : Line)
-    (spoken : f.spoken = some line) (s : State) : Changes a e 0 s (tell f line s) := by
+    (spoken : f.spoken = some line) (s : State) :
+    Changes a e 0 s (tell a f line s) := by
   unfold tell
   split
   · exact .refl s
   · dsimp only
     have said : Changes a e 0 s
         (utter { text := fill line (f.gather s.known), line := some f.name
-                 inputs := f.gather s.known, core := fill (gist line) (f.gather s.known) } s) := by
+                 inputs := f.gather s.known, roots := rootsOf a s.known a.depth (f.gather s.known)
+                 core := fill (gist line) (f.gather s.known) } s) := by
       refine utter_changes _ s fun n h => ?_
       have same := Option.some.inj h
       subst same

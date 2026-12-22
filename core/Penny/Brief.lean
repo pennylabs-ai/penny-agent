@@ -161,7 +161,7 @@ def questionLines (a : Agent) (s : State) : List String :=
   match s.question with
   | none => []
   | some q =>
-    let last := ((a.find q.fact).map fun f => wornLine f s).getD false
+    let last := ((a.find q.fact).map fun f => wornLine a f s).getD false
     let next := if last then
         "This was the third time, so the engine will not ask again by itself. If they still want it, note want, and it does."
       else "The engine repeats its question."
@@ -176,12 +176,18 @@ def questionLines (a : Agent) (s : State) : List String :=
 def shelvedLines (a : Agent) (s : State) : List String :=
   a.facts.filterMap fun f =>
     if !f.confirms then none
-    else if refusedLine f s then
+    else if refusedLine a f s then
       some ("They said no to: " ++ f.about ++ ". Leave it, and note want only if they ask for it after all, or give something else for it.")
-    else if wornLine f s then
+    else if wornLine a f s then
       some ("They were asked three times and gave no clear answer: " ++ f.about
         ++ ". Leave it, and note want if they do want it, or give something else for it.")
     else none
+
+/-- What it has asked back about, and they have not answered. -/
+def recheckLines (s : State) : List String :=
+  if s.unread || s.recheck.isEmpty then [] else
+    ["You have asked them back about " ++ ", ".intercalate (s.recheck.map fun i => i.fact)
+      ++ ", and they have not answered yet. As long as that is open, list it under asked again."]
 
 /-- Why the model gets a turn although they have not said anything new. -/
 def turnLines (s : State) : List String :=
@@ -197,7 +203,7 @@ def turnLines (s : State) : List String :=
         ["A noise interrupted you, and they have not said anything. Finish what you were saying."]
       else if s.unread then
         if (s.talk.reverse.takeWhile fun x => x.who == .agent).any fun x => x.own then
-          ["Your answer broke off. Go on from there, without repeating what they have heard, and note what they told you."]
+          ["Your answer broke off. Go on from there, without repeating what they have heard. Note what they told you, and list under asked what you have asked them."]
         else []
       else
         ["They have not said anything since you last spoke. Tell them what is new here, without repeating yourself. If you have already asked for what is missing, do not ask again, but list it under asked. If they told you something that is not noted yet, note it now. If there is nothing to add, say nothing."]
@@ -223,7 +229,7 @@ def situation (a : Agent) (s : State) : String :=
       ++ section_ "Done:" (s.deeds.map (deedLine a))
       ++ section_ "What-if results:" ((s.asides.filter fun x => !x.told s).map fun x => x.text)
       ++ section_ "Now:"
-          (wantLines a s ++ shelvedLines a s ++ closingLines a s ++ questionLines a s ++ turnLines s)
+          (wantLines a s ++ shelvedLines a s ++ closingLines a s ++ questionLines a s ++ recheckLines s ++ turnLines s)
       ++ section_ "Correct this from your last note:" s.refused
       -- Its earlier answers are shown without their notes, so it might think that there were none.
       ++ ["Write what you say. If there is anything to note, end with " ++ mark ++ " and the JSON."])

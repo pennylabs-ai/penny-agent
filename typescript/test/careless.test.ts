@@ -706,6 +706,48 @@ const when = given<Date>("when it began");
 lookup("x", { needs: { when }, do: ({ when }) => when.toUpperCase() }); // A `Date` arrives as the string that JSON makes of it.
 lookup("y", { do: () => no("there is none") });
 
+test("an answer that breaks off is given again, even if the model has started on some news while it was playing", async () => {
+  const told = "It would be 30 dollars.";
+  for (const cough of [false, true]) {
+    let drops = !cough;
+    const { clock, spoken, voice } = line((text) => (text === told && drops ? ((drops = false), 10) : undefined));
+    const queue = given<number>("how many are waiting before them");
+    const name = ask("their name");
+    const enter = act("let them in", { needs: { queue: atMost(queue, 0), name }, confirm: "Shall I let you in, {name}?", do: () => {} });
+    let calls = 0;
+    const suppose = [{ fact: "price", given: [{ fact: "seats", value: "3", quote: "3" }] }];
+    const model = {
+      async *reply({ prompt: { messages, situation } }: Request) {
+        const first = ++calls === 1;
+        await clock.sleep(700);
+        // It says only what they have not heard, as far as it can see.
+        const open = situation.includes("price with 3: 30 dollars") && !messages.some((m) => m.text.includes(told.slice(0, -1)));
+        if (open) yield { kind: "text" as const, text: told };
+        yield { kind: "spoken" as const };
+        yield { kind: "note" as const, input: { asked: ["name"], ...(first && { want: "enter", suppose }) } };
+      },
+      read: async () => "other" as const,
+    };
+    const talk = voice.attach(new Conversation(seated({ enter }), { model, output: voice, clock, given: { queue: 1 } }));
+    talk.begin();
+    talk.said("Let me in. And what would it be for 3?");
+    await clock.pass(1500);
+    assert.equal(calls, 2);
+    talk.tell("queue", 0); // It is being said, and the model starts on this.
+    await clock.pass(200);
+    assert.equal(calls, 3);
+    if (cough) {
+      talk.speaking();
+      await clock.pass(200);
+      talk.said("");
+    }
+    await clock.pass(10_000);
+    const [first = "", ...rest] = spoken.filter((text) => text !== "One moment.");
+    assert.ok(told.startsWith(first) && first !== told, first);
+    assert.deepEqual(rest, [told]);
+  }
+});
+
 test("a reply that breaks off is finished before the question that was waiting behind it", async () => {
   const clock = new FakeClock();
   const spoken: string[] = [];

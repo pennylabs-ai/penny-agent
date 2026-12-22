@@ -38,7 +38,7 @@ structure Run where
   id : Nat
   fact : String
   inputs : List Input
-  /-- What the person or the application gave for it, however many lookups lie in between. -/
+  /-- What the person, the application or the model gave for it, however many lookups lie in between. -/
   roots : List Input := []
   since : Time
   /-- The person has been told that we are waiting for this. -/
@@ -49,6 +49,8 @@ structure Run where
   aside : Bool := false
   /-- While it was being done, they asked for it once more. -/
   again : Bool := false
+  /-- While it was being done, they asked for something else, so what they say now is about that. -/
+  past : Bool := false
 deriving Repr, DecidableEq
 
 structure Failure where
@@ -56,6 +58,7 @@ structure Failure where
   id : Nat
   fact : String
   inputs : List Input
+  roots : List Input := []
   reason : String
   /-- It broke or took too long, as opposed to an answer of "no". For work that changes something
   this means that we cannot tell whether it happened. -/
@@ -98,6 +101,8 @@ structure Turn where
   /-- The fact whose exact words these are. -/
   line : Option String := none
   inputs : List Input := []
+  /-- What the person, the application and the model gave for it. -/
+  roots : List Input := []
   /-- The part that has to get through, if they talk over the rest. -/
   core : String := ""
   /-- This is news of finished work. If it does not get through, it is said again. -/
@@ -124,11 +129,13 @@ structure Question where
   text : String
   fact : String
   inputs : List Input
+  /-- What the person, the application and the model gave for it. -/
+  roots : List Input := []
 deriving Repr, DecidableEq
 
-/-- It was put with a value for `fact`. -/
+/-- It was put with a value for `fact`, or with something that was made from one. -/
 def Question.isAbout (q : Question) (fact : String) : Bool :=
-  q.inputs.any fun i => i.fact == fact
+  (q.inputs ++ q.roots).any fun i => i.fact == fact
 
 /-- Something the model noted down. -/
 structure Note where
@@ -332,9 +339,11 @@ structure State where
   /-- What the model has asked them back about, as we know it. Until they answer, or it has become
   something else, we ask for no yes, because their answer could be taken for one. -/
   recheck : List Input := []
-  /-- In how many turns in a row it has done so. A model that always lists something must not keep us
-  from ever asking. -/
+  /-- In how many turns of theirs in a row it has done so. A model that always lists something must not
+  keep us from ever asking. -/
   rechecks : Nat := 0
+  /-- What was lacking when the application last reported something that the model has not seen yet. -/
+  lacked : List String := []
   nudged : Nat := 0
   /-- They have been silent for so long that we should check in. -/
   lull : Bool := false
@@ -455,12 +464,13 @@ def agreed (a : Agent) (known : List Known) (inputs : List Input) : List Input :
     yes.fact == i.fact
       || (((look known yes.fact).map fun k => k.inputs).getD []).any fun x => x.fact == i.fact
 
-/-- Follows `inputs` back to what the person or the application gave. `fuel` bounds the depth. -/
+/-- Follows `inputs` back to what the person, the application or the model gave. `fuel` bounds the
+depth. -/
 def rootsOf (a : Agent) (known : List Known) : Nat → List Input → List Input
   | 0, _ => []
   | fuel + 1, inputs =>
     distinct (inputs.flatMap fun i =>
-      (if ((a.find i.fact).map fun f => f.given).getD false then [i] else [])
+      (if ((a.find i.fact).map fun f => f.open || f.supplied).getD false then [i] else [])
         ++ rootsOf a known fuel (((look known i.fact).map fun k => k.inputs).getD []))
 
 /-! ## Lines -/

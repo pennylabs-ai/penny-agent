@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, agent, ask, chatPace, choices, given, infer, lookup, no, number, pick } from "../src/index.ts";
+import { act, agent, ask, chatPace, choices, given, infer, lookup, no, number, pick, voicePace } from "../src/index.ts";
 import type { Reading, Request } from "../src/index.ts";
 import { notesOf } from "../src/conversation.ts";
 import type { Line } from "../src/scripted.ts";
@@ -78,6 +78,25 @@ test("asking back works twice in a row, and if they talk over it", async () => {
   }
 });
 
+test("check-ins do not use up the times that the model can ask back", async () => {
+  const { paid, pay } = payment();
+  const again = { say: "Are you still there? Fifty, was it?", note: { asked: ["amount"] } };
+  const stage = await play({ role: "x", can: { pay }, pace: voicePace }, [
+    { note: { want: "pay", facts: [fact("amount", "5")] } },
+    { say: "Fifty, do you mean?", note: { asked: ["amount"] } }, again, again,
+    { say: "Fifteen, do you mean?", note: { asked: ["amount"] } },
+    { say: "Fifteen, then.", note: { facts: [fact("amount", "15", "one five")] } },
+  ], { read: ({ reply }) => (/^(yes|exactly)/i.test(reply) ? "yes" : "other") });
+  await stage.says("Pay 5", 3000);
+  await stage.says("Hm, that is not what it says here", 24_000);
+  assert.equal(stage.reply, "Fifty, do you mean? Are you still there? Fifty, was it? Are you still there? Fifty, was it?");
+  await stage.says("No, one five", 3000);
+  assert.equal(stage.reply, "Fifteen, do you mean?");
+  await stage.says("Exactly", 3000);
+  assert.equal(stage.reply, "Fifteen, then. Pay 15 dollars?");
+  assert.deepEqual(paid, []);
+});
+
 test("asking back about one thing after another works as often as it takes", async () => {
   const { paid, pay } = payment();
   const values = ["5", "50", "15", "150", "1500", "500"];
@@ -113,6 +132,23 @@ test("a model that always says that it has asked cannot put off our question for
   assert.equal(stage.reply, "Good. Pay 5 dollars?");
   await stage.says("yes");
   assert.deepEqual(paid, [5]);
+});
+
+test("nor if it is asked something else in between", async () => {
+  const amount = ask("the amount", { as: number });
+  const pay = act("pay the bill", { needs: { amount, balance: given("the balance") }, confirm: "Pay {amount} dollars?", do: () => {} });
+  const model = ({ prompt: { messages } }: Request): Line =>
+    (messages.at(-1)!.who === "person" ? { say: "Five, was it?", note: { asked: ["amount"] } } : { say: "", note: {} });
+  const stage = await play({ role: "x", can: { pay } }, [
+    { say: "Sure.", note: { want: "pay", facts: [fact("amount", "5")] } }, ...Array.from({ length: 20 }, () => model),
+  ], { given: { balance: "90" } });
+  await stage.says("Pay 5");
+  for (let i = 1; i <= 4; i++) {
+    await stage.says("What was that?");
+    stage.talk.tell("balance", `${90 - i}`);
+    await stage.pass(1000);
+    assert.equal(stage.reply, i < 4 ? "Five, was it?" : "Five, was it? Pay 5 dollars?");
+  }
 });
 
 test("words from before a value was noted do not change it, and no yes is asked for until that is clear", async () => {
@@ -172,6 +208,33 @@ test("while one is being ordered, they can ask for another", async () => {
   assert.equal(stage.reply, "Sure, another. Here it is. A latte?");
   await stage.says("yes", 5000);
   assert.equal(made, 2);
+});
+
+test("while one is being ordered, they can ask for something else, and then for another", async () => {
+  let made = 0;
+  const latte = act("order a latte", { confirm: "A latte?", done: "Here it is.", do: async () => (await stage.clock.sleep(2000), void made++) });
+  const water = act("order water", { confirm: false, done: "Here is your water.", do: () => {} });
+  const stage = await play({ role: "x", can: { latte, water } }, [
+    { note: { want: "latte" } }, { say: "" }, { note: { want: "water" } }, { say: "Sure, another.", note: { want: "latte" } },
+  ]);
+  await stage.says("A latte please");
+  await stage.says("yes", 500);
+  await stage.says("and some water", 500);
+  await stage.says("and another latte", 5000);
+  assert.equal(stage.reply, "Sure, another. Here it is. A latte?");
+  assert.equal(made, 1);
+});
+
+test("what needs no yes is done for something else too, if they ask for that while it is being done", async () => {
+  const sent: string[] = [];
+  const address = ask("the address");
+  const send = act("send the menu", { needs: { address }, confirm: false, done: "Sent.", do: async ({ address }) => (await stage.clock.sleep(2000), void sent.push(address)) });
+  const stage = await play({ role: "x", can: { send } }, [
+    { note: { want: "send", facts: [fact("address", "home")] } }, { say: "Sure.", note: { want: "send", facts: [fact("address", "work")] } },
+  ]);
+  await stage.says("Send it home", 500);
+  await stage.says("And to work, too", 10_000);
+  assert.deepEqual(sent, ["home", "work"]);
 });
 
 test("what needs no yes is not done twice at once, but it is done again for something else", async () => {
@@ -314,6 +377,117 @@ test("a yes and the next thing on the list both count, whichever is understood f
     await stage.says("yes", 5000);
     assert.deepEqual(cancelled, ["cleaning", "check-up"]);
   }
+});
+
+test("a yes is done with its own values, whatever comes with it and whichever is understood first", async () => {
+  for (const [reads, takes] of [[200, 700], [700, 200], [300, 300]] as const) {
+    for (const lasts of [0, 1500]) {
+      const log: string[] = [];
+      const visits = lookup("their visits", {
+        do: () => choices(["cleaning", "check-up"].filter((v) => !log.includes(`cancel ${v}`)), (v) => v),
+      });
+      const visit = pick("which visit they mean", { visits });
+      const day = ask("the day to move it to");
+      const cancel = act("cancel a visit", {
+        needs: { visit }, confirm: "Cancel the {visit}?", done: "Your {visit} is cancelled.",
+        do: async ({ visit }) => (log.push(`cancel ${visit}`), await stage.clock.sleep(lasts)),
+      });
+      const move = act("move a visit", {
+        needs: { visit, day }, confirm: "Move the {visit} to {day}?", done: "Your {visit} is moved to {day}.",
+        do: ({ visit, day }) => void log.push(`move ${visit} to ${day}`),
+      });
+      const model = ({ prompt: { messages, situation } }: Request): Line => {
+        const at = messages.findLastIndex((m) => m.who === "person");
+        const theirs = messages[at]!.text, first = at === messages.length - 1;
+        if (/cleaning/.test(theirs)) return { after: takes, note: { ...(first && { want: "cancel" }), facts: [fact("visit", "cleaning")] } };
+        const missing = /still need visit/.test(situation);
+        if (!/Friday/.test(theirs) || (!first && !missing)) return { after: takes, say: "" };
+        return { after: takes, note: { ...(first && { want: "move" }), facts: [fact("visit", "check-up"), fact("day", "Friday", "friday")] } };
+      };
+      const stage: Stage = await play({ role: "x", can: { cancel, move }, pace: chatPace }, Array.from({ length: 20 }, () => model), {
+        read: async (exchange) => (await stage.clock.sleep(reads), yes(exchange)),
+      });
+      await stage.says("Cancel my cleaning", 5000);
+      await stage.says("Yes, and move the check-up to Friday", 5000);
+      assert.equal(stage.reply, "Your cleaning is cancelled. Move the check-up to Friday?");
+      await stage.says("yes", 10_000);
+      assert.equal(stage.reply, "Your check-up is moved to Friday.");
+      assert.deepEqual(log, ["cancel cleaning", "move check-up to Friday"]);
+      assert.deepEqual(stage.state.wants, []);
+    }
+  }
+});
+
+test("what they choose for the next one while the first is being done is still good after that", async () => {
+  const drinks = lookup("the drinks", { do: () => choices(["latte", "mocha"], (d) => d) });
+  const drink = pick("the drink", { drinks });
+  const order = act("order a drink", { needs: { drink }, confirm: "One {drink}?", done: "Your {drink} is coming.", do: () => stage.clock.sleep(1500) });
+  const stage: Stage = await play({ role: "x", can: { order }, always: { drinks }, pace: chatPace }, [
+    { note: { want: "order", facts: [fact("drink", "latte")] } }, { after: 500, note: { want: "order", facts: [fact("drink", "mocha")] } },
+  ]);
+  await stage.says("A latte");
+  await stage.says("Yes, and a mocha", 5000);
+  assert.equal(stage.reply, "Your latte is coming. One mocha?");
+  // The one that was ordered is used up.
+  await stage.says("yes", 5000);
+  assert.equal(stage.state.known.find((k) => k.fact === "drink")?.spent, true);
+});
+
+test("a question does not wait for work that takes long, nor for work that it has nothing to do with", async () => {
+  const visits = lookup("their visits", { do: () => choices(["cleaning", "check-up"], (v) => v) });
+  const visit = pick("which visit they mean", { visits });
+  const fee = ask("the fee", { as: number });
+  const email = ask("their email address");
+  for (const [limit, changes, waits] of [[undefined, undefined, true], [600_000, undefined, false], [undefined, [], false]] as const) {
+    const report = act("send a report", {
+      confirm: false, done: "The report is on its way.", do: () => stage.clock.sleep(3000), ...(limit && { limit }), ...(changes && { changes: [...changes] }),
+    });
+    const cancel = act("cancel a visit", { needs: { visit }, confirm: "Cancel the {visit}?", do: () => {} });
+    const stage: Stage = await play({ role: "x", can: { report, cancel }, always: { visits }, pace: chatPace }, [
+      { note: { want: "report" } }, { note: { want: "cancel", facts: [fact("visit", "cleaning")] } },
+      ({ prompt }) => (/still need visit/.test(prompt.situation) ? { note: { facts: [fact("visit", "cleaning")] } } : { say: "" }),
+    ]);
+    await stage.says("Send me a report", 1000);
+    await stage.says("And cancel my cleaning", 1000);
+    assert.equal(stage.reply, waits ? "" : "Cancel the cleaning?");
+    await stage.pass(5000);
+    assert.equal(stage.reply, waits ? "The report is on its way. Cancel the cleaning?" : "Cancel the cleaning?");
+  }
+  for (const [what, takes] of [["another question", 3000], ["quiet work", 3000], ["no answer", Infinity]] as const) {
+    let sent = 0;
+    const report = act("send a report", {
+      needs: what === "quiet work" ? { email } : {}, confirm: false, ...(takes === Infinity && { limit: 2000 }), do: () => (sent++, stage.clock.sleep(takes)),
+    });
+    const cancel = what === "another question"
+      ? act("pay the fee", { needs: { fee }, confirm: "Pay {fee}?", do: () => {} })
+      : act("cancel a visit", { needs: { visit }, confirm: "Cancel the {visit}?", do: () => {} });
+    const stage: Stage = await play({ role: "x", can: { cancel, ...(what !== "quiet work" && { report }) }, always: { visits, ...(what === "quiet work" && { report }) }, pace: chatPace }, [
+      { note: what === "quiet work" ? { facts: [fact("email", "kim@example.com")] } : { want: "report" } },
+      { note: { want: "cancel", facts: [what === "another question" ? fact("fee", "5") : fact("visit", "cleaning")] } },
+      ...Array.from({ length: 6 }, () => ({ prompt }: Request): Line =>
+        (/still need visit/.test(prompt.situation) ? { note: { facts: [fact("visit", "cleaning")] } } : { say: "" })),
+    ]);
+    await stage.says("Hello, a report to kim@example.com please", 1000);
+    assert.equal(sent, 1);
+    await stage.says("And cancel my cleaning. The fee is 5", what === "no answer" ? 5000 : 500);
+    assert.match(stage.reply, what === "another question" ? /Pay 5\?$/ : /Cancel the cleaning\?$/, what);
+  }
+});
+
+test("with a yes they can have something else tried again, even if it needs the same yes", async () => {
+  let tries = 0;
+  const account = act("open an account", { confirm: "Shall I open an account for you?", done: "Your account is open.", changes: [], do: () => {} });
+  const stock = lookup("whether there is a helmet", { do: () => (++tries === 1 ? no("the stock system is down") : "a red one") });
+  const bike = act("reserve a bike", { needs: { account }, confirm: "Reserve a bike?", done: "The bike is reserved.", do: () => {} });
+  const helmet = act("reserve a helmet", { needs: { account, stock }, confirm: "Reserve {stock}?", done: "The helmet is reserved.", do: () => {} });
+  const stage = await play({ role: "x", can: { bike, helmet }, pace: chatPace }, [
+    { note: { want: ["bike", "helmet"] } }, { note: { want: "helmet" } },
+  ]);
+  await stage.says("A bike and a helmet");
+  assert.equal(stage.reply, "Shall I open an account for you?");
+  await stage.says("Yes, and try the helmet again");
+  assert.equal(tries, 2);
+  assert.equal(stage.reply, "Your account is open. Reserve a red one?");
 });
 
 test("with a yes they can ask for something else on their list", async () => {
@@ -498,10 +672,10 @@ test("what they agree to is done even if they want a person in the same breath",
     const { paid, pay } = payment();
     const stage: Stage = await play({ role: "x", can: { pay }, human: true }, [
       { note: { want: "pay", facts: [fact("amount", "5")] } },
-      { say: "I will get someone.", after: first, note: { human: true } },
+      { say: "I will get someone.", after: first, note: { human: true, facts: [fact("amount", "50")] } },
     ], { read: async (): Promise<Reading> => (await stage.clock.sleep(second), "yes") });
     await stage.says("Pay 5");
-    await stage.says("Yes, and then let me talk to somebody", 1000);
+    await stage.says("Yes, and about the 50 let me talk to somebody", 1000);
     assert.deepEqual(paid, [5]);
     assert.match(stage.transcript, /handed to a person/);
   }
@@ -596,6 +770,20 @@ test("a yes that has been read counts, even if the model fails twice", async () 
   }
 });
 
+test("what they say with a yes is not lost if the model fails twice", async () => {
+  const pay = act("pay", { confirm: "Pay?", done: "Paid.", do: () => {} });
+  for (const fails of [2, 20]) {
+    const stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
+      { note: { want: "pay" } }, ...Array.from({ length: fails }, () => ({ after: 300, fail: true })), { say: "Breakfast is from seven." },
+    ]);
+    await stage.says("Pay my bill");
+    await stage.says("Yes. When is breakfast?", 60_000);
+    assert.equal(stage.reply, fails === 2 ? "Paid. Breakfast is from seven." : "Paid.");
+    // If it goes on failing, that has an end.
+    assert.ok(stage.model.requests.length <= 5, `${stage.model.requests.length} calls`);
+  }
+});
+
 test("if everything after a yes is declined, the model is not asked over and over", async () => {
   const pay = act("pay", { confirm: "Pay?", done: "Paid.", do: () => {} });
   const stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
@@ -622,14 +810,21 @@ test("if the model declines to tell them what they asked with their yes, it is a
 });
 
 test("if the model declines to tell them that the work has failed, it is asked once more", async () => {
-  const pay = act("pay", { confirm: "Pay?", do: () => no("the card was refused") });
-  const stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
-    { note: { want: "pay" } }, { say: "" }, { decline: true },
-    ({ prompt }) => ({ say: /the card was refused/.test(prompt.situation) ? "Your card was refused." : "" }),
-  ]);
-  await stage.says("Pay my bill");
-  await stage.says("yes", 5000);
-  assert.equal(stage.reply, "Your card was refused.");
+  for (const wait of [undefined, "Paying."]) {
+    for (const declined of [1, 2, 9]) {
+      const pay = act("pay", {
+        confirm: "Pay?", ...(wait && { wait }), do: async () => (await stage.clock.sleep(300), no("the card was refused")),
+      });
+      const stage: Stage = await play({ role: "x", can: { pay }, pace: chatPace }, [
+        { note: { want: "pay" } }, { say: "" }, ...Array.from({ length: declined }, () => ({ decline: true })),
+        ({ prompt }) => ({ say: /the card was refused/.test(prompt.situation) ? "Your card was refused." : "" }),
+      ]);
+      await stage.says("Pay my bill");
+      await stage.says("yes", 60_000);
+      const told = declined < 9 ? "Your card was refused." : "Sorry, I missed that. Could you say it again?";
+      assert.equal(stage.reply, wait ? `${wait} ${told}` : told);
+    }
+  }
 });
 
 test("if the work fails and the model declines to answer the yes, they still hear that it failed", async () => {

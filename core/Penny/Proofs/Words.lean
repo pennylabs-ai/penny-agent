@@ -576,9 +576,9 @@ theorem honour_adds {lines : List String} (s : State) : Adds lines s (honour a n
 /-- **What is known does not get into what the model is told about its mistakes.** Every line that is
 added when notes are taken is one of the `remarks`, and those are made without the state. So a secret
 that the engine knows cannot reach the model that way. -/
-theorem mistakes_kept (shown : List String) (notes : Notes) (s : State) :
-    ∀ line ∈ (takeNotes a now shown notes s).refused, line ∈ s.refused ∨ line ∈ remarks a notes := by
-  suffices h : Adds (remarks a notes) s (takeNotes a now shown notes s) from h
+theorem mistakes_kept (seen : Thought) (notes : Notes) (s : State) :
+    ∀ line ∈ (takeNotes a now seen notes s).refused, line ∈ s.refused ∨ line ∈ remarks a notes := by
+  suffices h : Adds (remarks a notes) s (takeNotes a now seen notes s) from h
   have faults : ∀ v : State, v.refused = s.refused ++ notes.faults → Adds (remarks a notes) s v :=
     fun v same line hl => (List.mem_append.mp (same ▸ hl)).imp id fun hl => by simp [remarks, hl]
   have facts : ∀ s, Adds (remarks a notes) s (takeAll a now notes.facts s) := by
@@ -586,20 +586,19 @@ theorem mistakes_kept (shown : List String) (notes : Notes) (s : State) :
     simp only [remarks, List.mem_append]
     exact .inl (.inl (.inr hl))
   have wants : ∀ new p s, Adds (remarks a notes) s
-      ((notes.want.filter p).reverse.foldl (fun s w => want a shown new w s) s) := by
-    refine fun new p s => .foldl fun s w hw => (want_adds shown new w s).wider fun line hl => ?_
+      ((notes.want.filter p).reverse.foldl (fun s w => want a seen.wants new w s) s) := by
+    refine fun new p s => .foldl fun s w hw => (want_adds seen.wants new w s).wider fun line hl => ?_
     simp only [remarks, List.mem_append, List.mem_flatMap]
     exact .inl (.inr ⟨w, (List.mem_filter.mp (List.mem_reverse.mp hw)).1, hl⟩)
   have supposed : ∀ s, Adds (remarks a notes) s (notes.suppose.foldl (suppose a now) s) := by
     refine fun s => .foldl fun s x hx => (suppose_adds x s).wider fun line hl => ?_
     simp only [remarks, List.mem_append, List.mem_flatMap]
     exact .inr ⟨x, hx, List.mem_append.mp hl⟩
-  have handed : ∀ u v : State, v.refused = u.refused →
-      Adds (remarks a notes) u (handOff "they need a person" (honour a now v)) :=
-    fun u v same => .then_ (.then_ (.none same) (honour_adds v)) (.none (handOff_refused _ _))
+  have passed : ∀ s : State, (passOn notes.want s).refused = s.refused := by
+    intro s; unfold passOn; split <;> rfl
   unfold takeNotes
   dsimp only
-  generalize start : (if (notes.want.filter _).isEmpty = true then _ else honour a now _) = u
+  generalize start : (if s.agreed.isNone = true then _ else honour a now _) = u
   have first : Adds (remarks a notes) s u := by
     subst start
     split
@@ -607,12 +606,12 @@ theorem mistakes_kept (shown : List String) (notes : Notes) (s : State) :
     · exact .then_ (faults _ rfl) (honour_adds _)
   clear start
   have taken : ∀ p new back, Adds (remarks a notes) s (hold new back (notes.suppose.foldl (suppose a now)
-      ((notes.want.filter p).reverse.foldl (fun v w => want a shown s.unread w v)
-        (takeAll a now notes.facts u)))) :=
-    fun p new back => .then_ (.then_ (.then_ (.then_ first (facts _)) (wants s.unread p _)) (supposed _))
-      (.none (hold_refused new back _))
+      (passOn notes.want ((notes.want.filter p).reverse.foldl (fun v w => want a seen.wants s.unread w v)
+        (takeAll a now notes.facts u))))) :=
+    fun p new back => .then_ (.then_ (.then_ (.then_ (.then_ first (facts _)) (wants s.unread p _))
+      (.none (passed _))) (supposed _)) (.none (hold_refused new back _))
   split
-  · exact .then_ (taken _ _ _) (handed _ _ rfl)
+  · exact .then_ (taken _ _ _) (.none (handOff_refused _ _))
   · split <;> exact .then_ (taken _ _ _) (.none rfl)
 
 end
