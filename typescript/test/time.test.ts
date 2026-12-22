@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, agent, ask, chatPace, Conversation, lookup, ScriptedModel, Voice, voicePace } from "../src/index.ts";
+import { act, agent, ask, chatPace, Conversation, delays, lookup, ScriptedModel, Voice, voicePace } from "../src/index.ts";
 import type { Line } from "../src/scripted.ts";
 import { FakeClock, Stage } from "./stage.ts";
 
@@ -177,4 +177,13 @@ test("the end waits for work that is under way, and for nothing else", async () 
   await stage.pass(2000);
   assert.equal(done, 1);
   assert.match(stage.transcript, /Gone\.[\s\S]*\[the end\]$/);
+});
+
+test("the log tells how long people waited, for a sound and for words that say something", async () => {
+  const stage = new Stage(simple({ fillers: ["One moment."] }), { script: [{ say: "Nine to five.", after: 300 }, { say: "Yes, behind the building.", after: 2000 }] });
+  await stage.begin();
+  await stage.says("When are you open?", 3000);
+  await stage.says("Is there parking?", 3000);
+  stage.talk.said("Thanks");
+  assert.deepEqual(delays(stage.talk.spec, stage.talk.log).map(({ sound, words }) => [sound, words]), [[300, 300], [800, 2000], [undefined, undefined]]);
 });

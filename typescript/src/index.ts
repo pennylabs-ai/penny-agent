@@ -7,6 +7,8 @@ export { date, dateIn, number, oneOf, text, yesNo } from "./kinds.ts";
 export type { Kind } from "./kinds.ts";
 export { Conversation, replay, systemClock } from "./conversation.ts";
 export type { Clock, ConversationOptions, Entry, Output } from "./conversation.ts";
+export { delays } from "./delays.ts";
+export type { Delay } from "./delays.ts";
 export { noteTool, readingOf, readingPrompt } from "./model.ts";
 export type { Chunk, Model, Request, Schema } from "./model.ts";
 export type { Line } from "./scripted.ts";

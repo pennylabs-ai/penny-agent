@@ -7,16 +7,28 @@ import { modelFromEnv } from "./models.ts";
 
 const input = createInterface({ input: process.stdin, output: process.stdout });
 
+/** The utterance that is on the current line. */
+let current: number | undefined;
+const newline = () => {
+  if (current !== undefined) process.stdout.write("\n");
+  current = undefined;
+};
+
 const talk: Conversation = new Conversation(pickAgent(process.argv[2]), {
   ...(await modelFromEnv()),
   output: {
     say(id, text) {
+      if (id !== current) newline();
+      current = id;
       process.stdout.write(`\u001b[36m${text.trim()} \u001b[0m`);
       talk.heard(id);
     },
-    close: () => void process.stdout.write("\n"),
+    close(id) {
+      if (id === current) newline();
+    },
     hush() {},
     handoff(reason) {
+      newline();
       process.stdout.write(`(A person takes over: ${reason}.)\n`);
       input.close();
     },
