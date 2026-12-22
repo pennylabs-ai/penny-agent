@@ -490,7 +490,7 @@ theorem takeNote_adds (f : Fact) (n : Note) (s : State) :
     repeat' split
     all_goals first | exact kept _ _ _ | exact .none rfl | exact .one (by simp [Note.remarks])
   unfold takeNote
-  repeat' split
+  repeat' first | split | dsimp only
   all_goals first
     | exact kept _ _ _ | exact said _ _ | exact supplant_adds f _ s | exact .none rfl
     | exact .one (by simp [Note.remarks])
@@ -544,6 +544,12 @@ theorem handOff_refused (reason : String) (s : State) : (handOff reason s).refus
   dsimp only
   split <;> rfl
 
+theorem hold_refused (new : Bool) (back : List Input) (s : State) :
+    (hold new back s).refused = s.refused := by
+  unfold hold
+  repeat' split
+  all_goals rfl
+
 theorem honour_adds {lines : List String} (s : State) : Adds lines s (honour a now s) := by
   refine .none ?_
   unfold honour
@@ -573,9 +579,8 @@ that the engine knows cannot reach the model that way. -/
 theorem mistakes_kept (shown : List String) (notes : Notes) (s : State) :
     ∀ line ∈ (takeNotes a now shown notes s).refused, line ∈ s.refused ∨ line ∈ remarks a notes := by
   suffices h : Adds (remarks a notes) s (takeNotes a now shown notes s) from h
-  have faults : Adds (remarks a notes) s
-      { s with unread := false, refused := s.refused ++ notes.faults } :=
-    fun line hl => (List.mem_append.mp hl).imp id fun hl => by simp [remarks, hl]
+  have faults : ∀ v : State, v.refused = s.refused ++ notes.faults → Adds (remarks a notes) s v :=
+    fun v same line hl => (List.mem_append.mp (same ▸ hl)).imp id fun hl => by simp [remarks, hl]
   have facts : ∀ s, Adds (remarks a notes) s (takeAll a now notes.facts s) := by
     refine fun s => (takeAll_adds notes.facts s).wider fun line hl => ?_
     simp only [remarks, List.mem_append]
@@ -592,15 +597,23 @@ theorem mistakes_kept (shown : List String) (notes : Notes) (s : State) :
   have handed : ∀ u v : State, v.refused = u.refused →
       Adds (remarks a notes) u (handOff "they need a person" (honour a now v)) :=
     fun u v same => .then_ (.then_ (.none same) (honour_adds v)) (.none (handOff_refused _ _))
-  have taken : ∀ p, Adds (remarks a notes) s (notes.suppose.foldl (suppose a now)
-      ((notes.want.filter p).reverse.foldl (fun v w => want a shown s.unread w v)
-        (takeAll a now notes.facts { s with unread := false, refused := s.refused ++ notes.faults }))) :=
-    fun p => .then_ (.then_ (.then_ faults (facts _)) (wants s.unread p _)) (supposed _)
   unfold takeNotes
   dsimp only
+  generalize start : (if (notes.want.filter _).isEmpty = true then _ else honour a now _) = u
+  have first : Adds (remarks a notes) s u := by
+    subst start
+    split
+    · exact faults _ rfl
+    · exact .then_ (faults _ rfl) (honour_adds _)
+  clear start
+  have taken : ∀ p new back, Adds (remarks a notes) s (hold new back (notes.suppose.foldl (suppose a now)
+      ((notes.want.filter p).reverse.foldl (fun v w => want a shown s.unread w v)
+        (takeAll a now notes.facts u)))) :=
+    fun p new back => .then_ (.then_ (.then_ (.then_ first (facts _)) (wants s.unread p _)) (supposed _))
+      (.none (hold_refused new back _))
   split
-  · exact .then_ (taken _) (handed _ _ rfl)
-  · split <;> exact .then_ (taken _) (.none rfl)
+  · exact .then_ (taken _ _ _) (handed _ _ rfl)
+  · split <;> exact .then_ (taken _ _ _) (.none rfl)
 
 end
 

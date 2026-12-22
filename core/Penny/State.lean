@@ -199,8 +199,6 @@ structure Thought where
   /-- What is still to come is not spoken: they said yes, and the engine goes ahead, or it broke off
   and would have a hole in it. -/
   muted : Bool := false
-  /-- The question that they said yes to. -/
-  agreed : Option String := none
   /-- What it was told is missing, and what it says it asked for. -/
   shown : List String := []
   asked : List String := []
@@ -276,6 +274,9 @@ structure State where
   /-- What the person wants, most recent first. A side question goes on top, and what was under it
   comes back when it is done. -/
   wants : List String := []
+  /-- What they have told us or have been asked for, latest first. It tells which way they go where
+  there are several. -/
+  leaning : List String := []
   runs : List Run := []
   failures : List Failure := []
   deeds : List Deed := []
@@ -319,6 +320,8 @@ structure State where
   owed : Option Time := none
   /-- They have said something, and have not had an answer since. A filler is none. -/
   unanswered : Bool := false
+  /-- The question that they said yes to with what they said last. -/
+  agreed : Option String := none
   fillers : Nat := 0
   /-- How often in a row we were not heard to the end, although nobody interrupted us. -/
   missed : Nat := 0
@@ -326,10 +329,12 @@ structure State where
   quiet : Option Time := none
   /-- They asked for a moment, so we leave them more time. -/
   patient : Bool := false
-  /-- The model has asked them back about something that we know. Until they answer (2) we ask for no
-  yes, because their answer could be taken for one. In the turn after that (1) it cannot put us off
-  again, or a model that always lists something would keep us from ever asking. -/
-  recheck : Nat := 0
+  /-- What the model has asked them back about, as we know it. Until they answer, or it has become
+  something else, we ask for no yes, because their answer could be taken for one. -/
+  recheck : List Input := []
+  /-- In how many turns in a row it has done so. A model that always lists something must not keep us
+  from ever asking. -/
+  rechecks : Nat := 0
   nudged : Nat := 0
   /-- They have been silent for so long that we should check in. -/
   lull : Bool := false
@@ -441,11 +446,6 @@ def Need.metBy (n : Need) (inputs : List Input) : Bool :=
 /-- `inputs` alone are enough for everything that `f` needs. -/
 def Fact.metBy (f : Fact) (inputs : List Input) : Bool :=
   f.allNeeds.all fun group => group.any fun way => way.all fun n => n.metBy inputs
-
-/-- Without what the application supplied. That may become something else because of the very work that
-was done with it, like a balance after a payment. -/
-def unsupplied (a : Agent) (inputs : List Input) : List Input :=
-  inputs.filter fun i => !((a.find i.fact).map fun f => f.supplied).getD false
 
 /-- Leaves out what they have not said yes to, if there is a yes among the inputs: another way to meet
 a need may have turned up since we asked. -/

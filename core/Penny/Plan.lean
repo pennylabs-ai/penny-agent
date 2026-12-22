@@ -55,9 +55,12 @@ def Fact.holds (f : Fact) (s : State) : Bool :=
   | .know _ => f.ready s.known
   | _ => (look s.known f.name).isSome
 
-/-- The inputs without the yeses, which are used up. -/
-def lasting (a : Agent) (inputs : List Input) : List Input :=
-  inputs.filter fun i => !a.isConfirm i.fact
+/-- What work belongs to, for better or worse: `inputs` without the yeses, which are used up, and, if it
+changes something, without what may have become something else because of it. That is no reason to do it
+again. -/
+def lasting (a : Agent) (w : Work) (inputs : List Input) : List Input :=
+  inputs.filter fun i =>
+    !a.isConfirm i.fact && !(w.act && ((a.find i.fact).map fun f => f.drifts).getD false)
 
 /-- We know it, but not as it has to be. -/
 def Fact.unfit (f : Fact) (v : Value) : Todo :=
@@ -106,7 +109,7 @@ def blocked (a : Agent) (f : Fact) (w : Work) (s : State) : List Todo :=
     if failed.length < w.limitOfTries then [.busy f.name]
     else [.stuck f.name (((failed.getLast?).map fun x => x.reason).getD "it cannot be done")]
   else
-    match failed.find? fun x => !x.broke && !x.again && current (lasting a x.inputs) s.known with
+    match failed.find? fun x => !x.broke && !x.again && current (lasting a w x.inputs) s.known with
     | some x => [.fix f.name x.reason]
     | none => []
 
@@ -138,6 +141,17 @@ def bestWay (name : String) (ways : List (List Todo)) : List Todo :=
     | some way => way
     | none => ways.head?.getD [.stuck name "it can never be done"]
 
+/-- `fact` is good for this way to meet a need of `f`, and for no other. -/
+def Fact.only (f : Fact) (fact : String) (way : Way) : Bool :=
+  f.uses fact == 1 && way.any fun n => n.fact == fact
+
+/-- The ways of a group, the one that they are on first: what they told us last, or were asked for, is
+good for no other. -/
+def sorted (f : Fact) (s : State) (group : List Way) : List Way :=
+  match s.leaning.find? fun fact => group.any (f.only fact) with
+  | none => group
+  | some fact => group.filter (f.only fact) ++ group.filter fun way => !f.only fact way
+
 /-- What has to happen before `name` is known. Empty when nothing has to. `fuel` bounds the depth;
 the number of facts is always enough, because `needs` has no cycles. -/
 def todo (a : Agent) (s : State) : Nat → String → List Todo
@@ -151,7 +165,7 @@ def todo (a : Agent) (s : State) : Nat → String → List Todo
       if !stop.isEmpty then stop else
       let first := f.allNeeds.flatMap fun group =>
         if group.any fun way => way.all fun n => n.holds s.known then [] else
-        bestWay name (group.map fun way => way.flatMap fun n =>
+        bestWay name ((sorted f s group).map fun way => way.flatMap fun n =>
           if n.holds s.known then [] else
           match look s.known n.fact, a.find n.fact with
           | some k, some g => [g.unfit k.value]
@@ -163,6 +177,16 @@ def Agent.depth (a : Agent) : Nat := a.facts.length + 1
 /-- Everything that has to happen next for `name`, each thing once. -/
 def plan (a : Agent) (s : State) (name : String) : List Todo :=
   (todo a s a.depth name).foldl (fun all t => if all.any fun x => x == t then all else all ++ [t]) []
+
+/-- The same, whatever the reasons are. They have values in them, which may change all the time. -/
+def Todo.bare : Todo → Todo
+  | .fix fact _ => .fix fact ""
+  | .stuck fact _ => .stuck fact ""
+  | t => t
+
+/-- What there is to do for each of their wants. -/
+def steps (a : Agent) (s : State) : List (List Todo) :=
+  s.wants.map fun w => (plan a s w).map Todo.bare
 
 /-- What we are working on: the most recent want that can still be had. -/
 def focus (a : Agent) (s : State) : List Todo :=

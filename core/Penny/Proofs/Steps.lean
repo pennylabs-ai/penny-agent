@@ -204,7 +204,8 @@ theorem takeNote_changes (f : Fact) (mem : f ∈ a.facts) (n : Note) (s : State)
       (by simp [Offered, how])
   · rename_i list how
     split
-    · split
+    · dsimp only
+      split
       · exact supplant_changes f _ s
       · exact .refl s
     · rename_i k found
@@ -328,7 +329,8 @@ theorem takeAll_known (notes : List Note) (s u : State) (known : u.known = s.kno
         fine
     · rename_i list how
       split
-      · split
+      · dsimp only
+        split
         · exact less f _ t fine
         · exact fine
       · rename_i x found
@@ -695,6 +697,28 @@ theorem honour_changes (s : State) : Changes a e 0 s (honour a now s) := by
         unfold perform
         simp only [here, Option.map_some, Option.getD_some]
         exact start_changes f (by rw [(Agent.find_mem here).2]; exact here) s clear
+      · cases hm
+    · cases hm
+
+theorem honour_same (s : State) : (honour a now s).thought = s.thought := by
+  unfold honour
+  cases found : (agenda a s).findSome? _ with
+  | none => rfl
+  | some u =>
+    obtain ⟨t, _, hm⟩ := List.exists_of_findSome?_eq_some found
+    split at hm
+    · split at hm
+      · cases hm
+        unfold perform
+        dsimp only
+        cases a.find _ with
+        | none => rfl
+        | some f =>
+          simp only [Option.map_some, Option.getD_some]
+          unfold start launch tellWait utter
+          dsimp only
+          repeat' split
+          all_goals rfl
       · cases hm
     · cases hm
 

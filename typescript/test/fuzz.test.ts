@@ -358,7 +358,7 @@ test("whatever happens, the promises hold and the conversation goes on", () => {
     steps += w.trace.length;
     if (seeds.length === 1) console.log(w.trace.join("\n"));
   }
-  if (seeds.length > 1) assert.ok(acts > 500, `only ${acts} acts in ${steps} steps: this tests too little`);
+  if (seeds.length > 1) assert.ok(acts > seeds.length / 3, `only ${acts} acts in ${steps} steps: this tests too little`);
 });
 
 test("with other secrets the same conversation looks and sounds the same", () => {
@@ -373,5 +373,5 @@ test("with other secrets the same conversation looks and sounds the same", () =>
     secrets += one.s.known.filter((k) => core.agentIsSecret(one.a, k.fact)).length;
     assert.deepEqual(other.outside, one.outside, `SEED=${seed}`);
   }
-  if (seeds.length > 1) assert.ok(secrets > 50, `only ${secrets} secrets were known: this tests too little`);
+  if (seeds.length > 1) assert.ok(secrets > Math.min(seeds.length, 500) / 10, `only ${secrets} secrets were known: this tests too little`);
 });

@@ -29,6 +29,7 @@ const LIMIT = 10_000;
 /** Milliseconds of speech per character. */
 const SPEED = 50;
 
+const SIGN = "Please sign the form on your screen.";
 const DOGS = "Dogs are welcome in the garden. Inside they have to be on a leash.";
 const soup = (n: string) => `Dish ${n} is a soup with beans. That one costs ${Number(n) + 100} dollars.`;
 const priced = (n: string, dollars = Number(n) * 11) => `For ${n} people it would be ${dollars} dollars in all.`;
@@ -54,6 +55,10 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const dogs = r.chance(0.8);
   /** Whenever this model gets another turn, it notes again what it has noted already. */
   const repeats = r.chance(0.4);
+  /** This model asks back before it takes down a correction. */
+  const doubts = r.chance(0.3);
+  /** For a table they have to sign a form on their screen. The application says when they have. */
+  const signs = r.chance(0.3);
   const slowReader = r.chance(0.5);
   const quiet = speech && r.chance(0.8) ? 9000 : 0;
   /** How long they put up with silence. */
@@ -74,6 +79,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   let talking = false;
   let left = false;
   let booked = false;
+  let signed = false;
   /** How much is under way: calls of the model, of the reader and of application code. */
   let busy = 0;
   /** When something came to an end, and when there was a sound. */
@@ -187,7 +193,12 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
       return !known;
     };
     const guests = last(said("person"), /(\d+) people/g);
-    const moves = guests !== undefined && learns("guests", guests[0], guests[1]); // Then the list will be another.
+    const right = `${guests?.[1]} people, is that right`;
+    const before = /^- guests: (.*)$/m.exec(situation)?.[1];
+    const confirmed = messages.findLastIndex((m) => m.text === "Exactly.") > messages.findLastIndex((m) => m.text.includes(right))
+      && said("agent").includes(right);
+    const doubt = doubts && guests !== undefined && before !== undefined && before !== guests[1] && !confirmed;
+    const moves = guests !== undefined && !doubt && learns("guests", guests[0], guests[1]); // Then the list will be another.
     const offered: string[] = situation.match(/(?<=tables, choices: .*)[\d:]+ PM/g) ?? [];
     const time = last(said("person"), /[\d:]+ PM/g)?.[0] ?? "";
     const picks = time !== "" && (moves || offered.length === 0 || offered.includes(time)) && learns("time", time);
@@ -195,11 +206,13 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     const open = request >= 0 && !said("agent", request).includes("A table for")
       && !/They want book(?!.*said no)/s.test(situation);
 
-    const question = moves ? ""
+    const question = doubt ? `${right}?` : moves ? ""
       : /tables .*did not work out/.test(situation) ? "We have no table for that many. Could you be fewer?"
       : /still need guests/.test(situation) ? "How many people will you be?"
       : /still need time/.test(situation) && !picks ? `We have ${offered.join(" or ")}. Which time?` : "";
     if (!said("agent", end).includes(question)) words.push(question);
+    const sign = question === "" && !moves && /They want book/.test(situation) && /^- signed: no/m.test(situation);
+    if (sign && !said("agent", end).includes(SIGN)) words.push(SIGN);
     const bye = fresh && newest === "Bye.";
     if (bye || /Say goodbye/.test(situation)) words.push("Goodbye.");
     if (/Check in/.test(situation) && words.length === 0) words.push("Are you still there?");
@@ -213,8 +226,11 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     if (r.chance(0.8)) yield { kind: "spoken" };
     if (r.chance(0.6)) await takes(r.below(2000)); // It takes its notes.
     const input = {
-      facts, suppose, bye, asked: question === "" ? [] : [offered.length > 0 ? "time" : "guests"],
-      want: open || (repeats && newest.includes("book")) ? "book" : undefined,
+      facts, suppose, bye,
+      asked: sign ? ["signed"] : question === "" ? [] : [offered.length > 0 && !doubt ? "time" : "guests"],
+      // What they turned down is wanted after all if they give something else for it.
+      want: open || (repeats && newest.includes("book"))
+        || ((moves || picks) && /They said no to|They were asked three times/.test(situation)) ? "book" : undefined,
     };
     if (!signal.aborted) note(`      ${JSON.stringify(input)}`);
     yield { kind: "note", input };
@@ -223,7 +239,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const read = ({ reply }: { readonly reply: string }) =>
     work("it reads", slowReader ? 300 + r.below(2500) : r.below(300), (): core.Reading => {
       if (/^No, (?!thank you\.$)/.test(reply)) return r.one(["no", "other"]); // A no and a correction.
-      return reply.startsWith("Yes") ? "yes" : reply.startsWith("No") ? "no" : "other";
+      return /^(Yes|Exactly)/.test(reply) ? "yes" : reply.startsWith("No") ? "no" : "other";
     });
 
   const guests = ask("how many people", { as: number });
@@ -247,12 +263,15 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const lines = given<number>("how many lines the log has");
   const tells = (fact: string, value: number) => void clock.at(clock.now() + r.below(3000), () => talk.tell(fact, value));
   let written = 0;
+  const form = given<boolean>("that they have signed the form on their screen");
   const book = act("book a table", {
-    needs: { guests, time, price, seats }, confirm: "A table for {guests} at {time} for {price}. Shall I book it?",
+    needs: { guests, time, price, seats, ...(signs && { signed: form }) },
+    confirm: "A table for {guests} at {time} for {price}. Shall I book it?",
     changes: [], // Or else the list would be out of date, and the text behind it locked again.
     do: ({ guests, time, seats }) => {
       tells("seats", seats - guests);
       if (booked || yes !== table(guests, time)) fail(`it books ${guests} at ${time} without a yes to that`);
+      if (signs && !signed) fail("it books, and they have not signed");
       booked = true;
       return work("it books", r.below(2000), () => true);
     },
@@ -275,7 +294,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   };
   const talk: Conversation = voice.attach(new Conversation(spec, {
     model: { reply, read }, output: speech ? voice : { say, hush() {}, leave: () => (left = true) },
-    clock, id: "test", today: "today", given: { seats: 100, ...("log" in always && { lines: 0 }) },
+    clock, id: "test", today: "today", given: { seats: 100, ...(signs && { signed }), ...("log" in always && { lines: 0 }) },
     onError: (error) => void (String(error).includes("planned") || fail(String((error as Error).stack))),
     onStep: ({ event }, state) => {
       if (seeds.length === 1 && event.kind !== "tick") note(`      ${JSON.stringify(event).slice(0, 150)}`);
@@ -301,10 +320,11 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
    * The text about dogs is locked until there is a table. If that is the last thing to be found out, the
    * booking is read back first. They answer that, and are told about the dog in the next turn.
    */
-  const waiting = () => debts.filter(({ what }) => what !== "the dog" || question() === "");
+  const waiting = () =>
+    debts.filter(({ what }) => what !== "the dog" || (question() === "" && !asked().includes("is that right")));
   /** What else they were asked since they last spoke. */
   const asked = () =>
-    last(heard.slice(turn.from), /will you be\?|be fewer\?|We have .* or .*Which time\?/g)?.[0] ?? "";
+    last(heard.slice(turn.from), /will you be\?|be fewer\?|is that right\?|sign the form|We have .* or .*Which time\?/g)?.[0] ?? "";
   /** The question was put three times. Then it is left alone until they ask again. */
   const worn = () => (puts.get(table(wish.guests, wish.time)) ?? 0) >= 3;
 
@@ -367,6 +387,8 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
       if (roll < 5) return "No, thank you.";
       if (roll < 6) return `No, ${(wish.guests = 1 + (wish.guests! % 8))} people.`;
       if (roll < 7) return `No, make it ${(wish.time = timesFor(wish.guests!).find((t) => t !== wish.time)!)}.`;
+    } else if (asked().includes("is that right")) {
+      return "Exactly.";
     } else if (asked() !== "" && roll < 7) {
       const times = asked().match(/[\d:]+ PM/g);
       return times ? `${(wish.time = r.one(times))}.` : `${(wish.guests = 2 + r.below(7))} people.`;
@@ -380,6 +402,17 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     wish.guests = r.chance(0.2) ? 9 + r.below(4) : 2 + r.below(7);
     const at = r.chance(0.5) ? ` at ${(wish.time = r.one(timesFor(wish.guests)))}` : "";
     return `Please book a table for ${wish.guests} people${at}.`;
+  };
+
+  /** They sign, and say nothing. Then they wait for the question, or for whatever else is needed first. */
+  const sign = () => {
+    note("them:  (they sign)");
+    signed = true;
+    latest = "";
+    turn = speaks();
+    debts = debts.filter(({ what }) => what !== "a question");
+    debts.push({ what: "a question", paid: () => question() !== "" || asked() !== "" });
+    talk.tell("signed", true);
   };
 
   const over = () => left || failure !== "";
@@ -398,7 +431,11 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
       free = waiting().length > 0 ? Infinity : Math.min(free, clock.now());
     }
     if (over()) break;
-    if (clock.now() < end || r.chance(0.5)) await says(debts.length > 0 && !question() ? aside() : next(i >= turns));
+    if (asked().includes("sign the form") && question() === "" && !signed) sign();
+    else if (clock.now() < end || r.chance(0.5)) {
+      const free = debts.length === 0 || question() !== "" || asked().includes("is that right");
+      await says(free ? next(i >= turns) : aside());
+    }
     else if (snag(1)) await says("");
   }
   return { seed, failure, trace };

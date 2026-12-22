@@ -177,10 +177,10 @@ def shelvedLines (a : Agent) (s : State) : List String :=
   a.facts.filterMap fun f =>
     if !f.confirms then none
     else if refusedLine f s then
-      some ("They said no to: " ++ f.about ++ ". Leave it, and note want only if they ask for it after all.")
+      some ("They said no to: " ++ f.about ++ ". Leave it, and note want only if they ask for it after all, or give something else for it.")
     else if wornLine f s then
       some ("They were asked three times and gave no clear answer: " ++ f.about
-        ++ ". Leave it, and note want if they do want it.")
+        ++ ". Leave it, and note want if they do want it, or give something else for it.")
     else none
 
 /-- Why the model gets a turn although they have not said anything new. -/

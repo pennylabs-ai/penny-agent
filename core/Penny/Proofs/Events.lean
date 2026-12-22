@@ -56,28 +56,39 @@ theorem want_same (shown : List String) (new : Bool) (w : String) (s : State) :
   repeat' split
   all_goals rfl
 
+theorem hold_same (new : Bool) (back : List Input) (s : State) : Same s (hold new back s) := by
+  unfold hold
+  repeat' split
+  all_goals exact {}
+
 theorem takeNotes_changes (shown : List String) (notes : Notes) (s : State) {t : Thought}
     (thought : s.thought = some t) (handed : t.notes = some notes) :
     Changes a e 0 s (takeNotes a now shown notes s) := by
   unfold takeNotes
   dsimp only
-  have facts := takeAll_changes (a := a) (now := now) (e := e) notes.facts
-    { s with unread := false, refused := s.refused ++ notes.faults }
-    fun n hn => ⟨t, notes, thought, handed, List.mem_append.mpr (.inl hn)⟩
+  generalize start : (if (notes.want.filter _).isEmpty = true then _ else honour a now _) = u
+  have first : Changes a e 0 s u ∧ u.thought = some t := by
+    subst start
+    split
+    · exact ⟨.same {}, thought⟩
+    · exact ⟨.then_ (.same {}) (honour_changes _), (honour_same _).trans thought⟩
+  clear start
+  have facts := takeAll_changes (a := a) (now := now) (e := e) notes.facts u
+    fun n hn => ⟨t, notes, first.2, handed, List.mem_append.mpr (.inl hn)⟩
   have wants := fun all : List String => foldl_changes (a := a) (e := e) (fun v w => want a shown s.unread w v) all
     (t := some t) (fun w _ v same => ⟨want_changes shown _ w v, (want_same shown _ w v).trans same⟩)
-    _ (facts.2.trans thought)
+    _ (facts.2.trans first.2)
   have supposed := fun all => foldl_changes (a := a) (e := e) (suppose a now) notes.suppose
     (t := some t) (fun x hx v same => ⟨suppose_changes x v fun n hn => ⟨t, notes, same, handed,
         List.mem_append.mpr (.inr (List.mem_flatMap.mpr ⟨x, hx, hn⟩))⟩,
       (suppose_same x v).trans same⟩) _ (wants all).2
-  have taken := fun all =>
-    Changes.then_ (s := s) (.same {}) (.then_ facts.1 (.then_ (wants all).1 (supposed all).1))
+  have taken := fun all new back => Changes.then_ first.1
+    (.then_ facts.1 (.then_ (wants all).1 (.then_ (supposed all).1 (.same (hold_same new back _)))))
   split
-  · exact .then_ (taken _) (.then_ (.same {}) (.then_ (honour_changes _) (handOff_changes _ _)))
+  · exact .then_ (taken _ _ _) (.then_ (.same {}) (.then_ (honour_changes _) (handOff_changes _ _)))
   · split
-    · exact .then_ (taken _) (.same {})
-    · exact .then_ (taken _) (.same {})
+    · exact .then_ (taken _ _ _) (.same {})
+    · exact .then_ (taken _ _ _) (.same {})
 
 theorem endThought_changes (t : Thought) (s : State) : Changes a e 0 s (endThought t s) := by
   unfold endThought
@@ -149,7 +160,6 @@ theorem proceed_changes (s : State) : Changes a e 0 s (proceed a now s) := by
     exact free.1
   dsimp only
   generalize (t.muted || t.reading == some .yes) = muted
-  generalize (if (t.reading == some .yes && t.question.isSome) = true then _ else _ : Option String) = agreed
   -- First how their reply was read, and then what is left of the thought.
   have judged : Changes a e 0 s
       { (t.question.map fun q => judge a now q (t.reading.getD .other) s).getD s with
@@ -161,7 +171,7 @@ theorem proceed_changes (s : State) : Changes a e 0 s (proceed a now s) := by
   refine .then_ judged ?_
   generalize (t.question.map fun q => judge a now q (t.reading.getD .other) s).getD s = v
   refine .then_ (.one (.mind _ { t with question := none }
-    { t with question := none, words := "", muted := muted, agreed := agreed } rfl rfl
+    { t with question := none, words := "", muted := muted } rfl rfl
     (.inr rfl) rfl (.inl rfl) (.inl ⟨rfl, rfl⟩))) ?_
   dsimp only
   have voiced : ∀ w : State, Changes a e 0 w (if muted = true then w else voice t.id t.words w)
@@ -171,7 +181,7 @@ theorem proceed_changes (s : State) : Changes a e 0 s (proceed a now s) := by
     · exact ⟨.refl w, rfl⟩
     · exact ⟨voice_changes t.id t.words w, voice_same t.id t.words w⟩
   refine .then_ (voiced _).1 ?_
-  let next : Thought := { t with question := none, words := "", muted := muted, agreed := agreed }
+  let next : Thought := { t with question := none, words := "", muted := muted }
   have thinking := (voiced { v with thought := some next }).2
   dsimp only at thinking
   generalize (if muted = true then _ else _ : State) = w at thinking ⊢
@@ -709,19 +719,20 @@ theorem finish_changes (f : Fact) (w : Work) (r : Run) (value : Value) (s v : St
   generalize (w.changes.getD a.visible) = old
   generalize (undisturbed _ v.known && !r.again) = same
   generalize (List.map (fun g => g.name) (a.facts.filter _)) = chosen
+  generalize (List.filter (fun x => !((a.find x).map fun g => g.supplied).getD false) old) = stale
   have learned : Changes a (.ran r.id (.ok value)) 0 s
       { s with
         known :=
           if same = true then
             learn v.known { fact := f.name, value := value, trust := .verified,
-                            inputs := unsupplied a r.roots, since := now, firm := true }
+                            inputs := lasting a w r.roots, since := now, firm := true }
           else v.known } := by
     rw [known]
     split
     · exact .one (.learn s _ (.found r mem name first rfl real f (by rw [name]; exact found)
         (by simp [work]) rfl acts.symm (by simp [acts])))
     · exact .refl s
-  refine .then_ learned (.then_ (.one (.retire _ (old ++ chosen))) (.then_
+  refine .then_ learned (.then_ (.one (.retire _ (stale ++ chosen))) (.then_
     (ran_changes r (.ok value) _
       (v.runs.filter fun x => x.aside || a.isAct x.fact || !old.contains x.fact) first mem ?_ ?_) ?_))
   · intro x hx
@@ -785,6 +796,20 @@ theorem onRan_changes (id : Nat) (outcome : Outcome) (s : State) (first : s.out 
   · split <;> exact .then_ over (.same {})
   · split <;> exact .then_ over (.same {})
 
+theorem excuse_changes (final : Bool) (s : State) : Changes a e 0 s (excuse a final s) := by
+  unfold excuse
+  dsimp only
+  refine .then_ (t := { s with unread := s.unread && s.agreed.isNone }) (.same {}) ?_
+  split
+  · exact .same {}
+  split
+  · exact .refl _
+  refine .then_ (.then_ (speak_changes a.fallback _)
+    (.same (t := { utter { text := a.fallback } _ with news := false }) {})) ?_
+  split
+  · exact handOff_changes _ _
+  · exact .refl _
+
 theorem onLost_changes (call : Nat) (declined : Bool) (s : State) :
     Changes a e 0 s (onLost a call declined s) := by
   unfold onLost
@@ -793,20 +818,18 @@ theorem onLost_changes (call : Nat) (declined : Bool) (s : State) :
   split
   · exact .refl s
   dsimp only
-  generalize (declined && _ : Bool) = final
-  generalize (if final = true then _ else _ + 1 : Nat) = lost
-  generalize (if (!final) = true then _ else _ : List Nat) = hidden
-  refine .then_ (dropThought_changes s) (.then_ (t := { dropThought s with
-    lost := lost, hidden := hidden }) (.same {}) ?_)
+  refine .then_ (dropThought_changes s) ?_
+  generalize dropThought s = v
+  generalize (if declined = true then _ else _ + 1 : Nat) = lost
+  generalize (if (!_) = true then _ else _ : List Nat) = hidden
   split
   · exact .same {}
-  split
-  · exact .same {}
-  · refine .then_ (.then_ (speak_changes a.fallback _)
-      (.same (t := { utter { text := a.fallback } _ with news := false }) {})) ?_
-    split
-    · exact handOff_changes _ _
-    · exact .refl _
+  · exact .then_ (.same {}) (excuse_changes _ _)
+
+theorem onMoved_same (f : Fact) (same : Bool) (s next : State) : Same next (onMoved a f same s next) := by
+  unfold onMoved
+  repeat' split
+  all_goals exact {}
 
 theorem onTold_changes (fact : String) (value : Option Value) (s : State) :
     Changes a (.told fact value) 0 s (onTold a now fact value s) := by
@@ -818,16 +841,10 @@ theorem onTold_changes (fact : String) (value : Option Value) (s : State) :
   subst name
   split
   · rename_i v how
-    refine .then_ (.one (.learn s
+    exact .then_ (.one (.learn s
       { fact := f.name, value := v, trust := .verified, since := now }
-      (.given f found how rfl rfl rfl))) ?_
-    dsimp only
-    split
-    · exact .refl _
-    split
-    · exact .same {}
-    · exact .same {}
-  · exact forget_changes _ s
+      (.given f found how rfl rfl rfl))) (.same (onMoved_same f _ s _))
+  · exact .then_ (forget_changes _ s) (.same (onMoved_same f _ s _))
   · exact .refl s
 
 theorem absorb_changes (e : Event) (s : State) (first : s.out = []) :

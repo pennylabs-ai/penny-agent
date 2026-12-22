@@ -155,7 +155,7 @@ type Made =
   | { readonly how: "say"; readonly line: string }
   | { readonly how: "confirm"; readonly line: string; readonly button: boolean }
   | { readonly how: "know"; readonly text: string }
-  | { readonly how: "given" };
+  | { readonly how: "given"; readonly chosen: boolean };
 
 interface Maker extends Fact<any> {
   readonly made: Made;
@@ -259,8 +259,18 @@ export function know<N extends Needs = {}>(
 }
 
 /** Your application supplies it, like the customer who is signed in. */
-export const given = <T>(about: string, options: Pick<Limits<{}>, "lasts" | "secret"> = {}): Fact<Plain<T>> =>
-  fact(about, { how: "given" }, options);
+export function given<T>(
+  about: string,
+  options: Pick<Limits<{}>, "lasts" | "secret"> & {
+    /** They choose it in your application, like the bike that they have open. What was done for one
+     * is not done for another. Unless you say so, a new value is no reason to do anything again: it
+     * may have come of the work itself, like a balance after a payment. */
+    readonly chosen?: boolean;
+  } = {},
+): Fact<Plain<T>> {
+  const { chosen = false, ...limits } = options;
+  return fact(about, { how: "given", chosen }, limits);
+}
 
 /*
  * Conditions. Needing a fact by itself means that it is known and is not `false`. There is no "not
@@ -380,6 +390,7 @@ export function agent(options: AgentOptions): Agent {
       needs,
       lasts: maker.lasts ?? null,
       secret: maker.secret ?? false,
+      chosen: maker.made.how === "given" && maker.made.chosen,
     }));
   };
 

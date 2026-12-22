@@ -113,18 +113,20 @@ const price = lookup("the price of the visit", {
 
 There is no "not known". A missing value never opens anything. Limits compare to four decimals.
 
-With `either`, the engine goes for the first way that is still open. A way on which they would have to take something
-back, or that waits for your application, comes after those. So put the one you prefer first.
+With `either`, the engine goes for the way that they are on: the one that the model last noted something for, or asked
+them about. Otherwise it goes for the first that is still open. A way on which they would have to take something back, or that waits for your
+application, comes after those. So put the one you prefer first.
 
 In a line and in `do`, an `either` goes by the name that you give it, because you cannot know which of its facts will be
-there:
+there. Choose facts that read well in that line. A `yesNo`, for example, reads as "yes" or "no". None of them can be
+secret there. If one is, put the `either` behind a lookup that is not, and name that.
 
 ```ts
-const guardian = ask("whether a guardian is with them", { as: yesNo });
+const guardian = ask("the name of the guardian who is with them");
 export const rent = act("rent a bike", {
   needs: { allowed: either({ age: atLeast(age, 18) }, { guardian }) },
   confirm: "A bike, and for the age check I have: {allowed}. Shall I book it?",
-  do: ({ allowed }) => console.log(allowed), // { age: 30 }, or { guardian: true }, or both
+  do: ({ allowed }) => console.log(allowed), // { age: 30 }, or { guardian: "Kim" }, or both
 });
 ```
 
@@ -176,6 +178,14 @@ export const balance = lookup("what they owe", { needs: { identified }, do: ({ i
 When something they want needs a `given` that is not there, the model is told what is missing and asks them to do what it
 takes. So say in the first argument what that is.
 
+Most values that an application supplies are news, like a balance: work that was done with the old one stays done. If
+people choose the value there, such as the bike that they have open on their screen, say so with `chosen`. Then what was
+done for one bike does not count for another:
+
+```ts
+export const bike = given<string>("the bike that they have open on their screen", { chosen: true });
+```
+
 ## Acts
 
 An `act` changes something. It runs once, after a yes. It is started when the model notes that they want it, or that they
@@ -215,16 +225,22 @@ const cancel = act("cancel a visit", {
   secret ones. If the act used a choice from one of them, that choice is gone as well: whoever has cancelled a visit has
   to say which one to cancel next. An act that comes before the main one, such as a deposit before a rental, should not
   take their choice away. Give it `changes: []`, or name only what it does change. A `given` need not be in it: when your
-  application supplies another value after the act, like the new balance, the act stays done.
+  application supplies another value after the act, like the new balance, the act stays done, unless that value is `chosen`.
 - `tries` and `limit` work as for a lookup.
 
 If an act throws, or takes longer than `limit`, nobody knows whether it happened. The engine does not start it again in
 this conversation, unless your code still answers with a no, and the model tells them. To say that it certainly did not
-happen, use `no("…")`. After a no it is not tried again by itself, but it is if they change something or ask for it, as
-often as `tries` allows.
+happen, use `no("…")`. After a no it is not tried again by itself, also not because your application reports another value.
+It is tried again if they change something or ask for it, as often as `tries` allows.
 
-A yes counts for the values in the question. If one of them changes before the act has started, the question is put
-again. If they answer with something else ("is there a fee?"), the model answers, and then the question is put again. It
+What is done is not done again for the same values, unless they ask for it and say yes to it again. So whatever people may
+order twice needs a `confirm` line.
+
+A yes counts for all the values that the act needs, also those that the question does not mention. If one of them changes
+before the act has started, the question is put again. So a value that changes all the time, like the number of free
+seats, is better kept behind a lookup, such as "whether there is room for them".
+
+ If they answer with something else ("is there a fee?"), the model answers, and then the question is put again. It
 is put three times at most, until they ask for it anew.
 
 ## Exact words and locked text
@@ -335,7 +351,8 @@ matters: an act waits for a yes to a question that was *heard*, and a notice cou
   that is being asked now, or null. On a phone, `talk.press(true)` is a key for whatever is being asked, also while it is
   still being read out.
 - `talk.tell("customer", value)` supplies a `given` fact, also in the middle of a conversation. Those that you know at
-  the start go into the option `given`. The model hears of it at once if it is about something that they want.
+  the start go into the option `given`, and `undefined` takes one back. If it is about something that they want, the model
+  hears of it at once, or after they have replied to the question that is open.
 - A conversation is with one person. When somebody else signs in, begin a new one: this one has heard what the first
   person said, and counts what was done for them as done.
 - `today` is what the agent believes the date and time to be. Without it, it is the clock of your server.

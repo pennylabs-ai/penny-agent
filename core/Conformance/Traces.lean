@@ -151,7 +151,7 @@ def tameFacts (before : List Fact) (name : String) : Gen (List Fact) := do
     | some .ask | some (.pick _) => some n.fact
     | _ => none
   let base : Fact := { name := name, about := ← one texts, how := .ask, needs := needs,
-                       lasts := ← maybe? 15 (one [10, 5000, 60000]), secret := ← chance 15 }
+                       lasts := ← maybe? 15 (one [10, 5000, 60000]), secret := ← chance 15, chosen := ← chance 30 }
   let lists := before.filter fun f => match f.how with | .run _ | .given => true | _ => false
   match ← below 13 with
   | 0 | 1 => return [base]

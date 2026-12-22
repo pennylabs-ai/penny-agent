@@ -153,6 +153,8 @@ structure Fact where
   lasts : Option Time := none
   /-- Never show the value to the model or say it, only that it is known. -/
   secret : Bool := false
+  /-- The application supplies it, but the person chooses it there, like the bike that they have open. -/
+  chosen : Bool := false
 deriving Repr, DecidableEq
 
 /-- Timing. The defaults suit a phone call. In a chat, where a silence means nothing, the host makes
@@ -260,6 +262,14 @@ def Fact.supplied (f : Fact) : Bool :=
   match f.how with
   | .given => true
   | _ => false
+
+/-- It becomes something else without anybody wanting something else, like a balance after a payment. -/
+def Fact.drifts (f : Fact) : Bool :=
+  f.supplied && !f.chosen
+
+/-- As many ways to meet a need of `f` have to do with `fact`. -/
+def Fact.uses (f : Fact) (fact : String) : Nat :=
+  ((f.allNeeds.flatMap fun group => group).filter fun way => way.any fun n => n.fact == fact).length
 
 def Agent.isAct (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.acts).getD false

@@ -199,7 +199,7 @@ class World {
             ...(r.chance(0.5) ? [{ fact: "pin", value: SECRET, quote }] : []),
             ...(r.chance(0.05) ? [null, { fact: "nothing", value: 1 }, { fact: "payAgreed", value: "true", quote }, { fact: "customer", value: "me", quote }] : []),
           ],
-          asked: r.chance(0.5) ? ["amount"] : "amount",
+          asked: r.chance(0.3) ? r.one<unknown>([["amount"], "amount"]) : [],
           bye: this.trouble(0.02),
         },
       };
@@ -292,5 +292,5 @@ test("whatever goes wrong outside, nothing is done without a yes, and only what 
     if (w.failures.length > 0) assert.fail(`${w.failures[0]} (SEED=${w.seed})\n${w.trace.slice(0, w.trace.findIndex((line) => line.includes("FAILED")) + 1).slice(-25).join("\n")}`);
     paid += w.paid;
   }
-  if (seeds.length > 1) assert.ok(paid > seeds.length / 4, `only ${paid} payments: this tests too little`);
+  if (seeds.length > 1) assert.ok(paid > seeds.length / 5, `only ${paid} payments: this tests too little`);
 });

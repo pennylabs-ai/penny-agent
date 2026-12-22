@@ -31,7 +31,7 @@ About a whole conversation:
 | `once` | At no point have more acts been started on a yes than yeses have come in. This is a count. That each act has a yes of its own is tested. |
 | `no_repeat` | Before an act is started again, every earlier start of it was answered with a clear "done" or "no". An error or a timeout is not an answer. |
 | `picked` | What was picked is one of the items that your code offered, with your value for it. This also holds for a what-if. |
-| `up_to_date` | Whatever your code is handed still counts at that moment. Your application has not said otherwise about it, nor about anything that it was made from, all the way down. What was looked up or noted for other values is not used for these. Only a finished act stays done, whatever changes afterwards. |
+| `up_to_date` | Whatever your code is handed still counts at that moment. Your application has not said otherwise about it, nor about anything that it was made from, all the way down. What was looked up or noted for other values is not used for these. Only a finished act may count when something that it was made from has changed since. |
 | `last_word` | When your application has supplied a value for a `given` fact, or has taken it back, your code is handed just that value, or none at all, until your application says something else. Nothing that a person or a model says brings back what was there before. |
 | `never_talks_over` | From the moment somebody starts to speak until they have finished, or have pressed a button, nothing is said, not even a filler, whatever else happens. |
 | `stops_talking` | If something of ours is still on its way to them when they start to speak, the voice is told to stop at once. Only the last sentence of a conversation that is over plays to its end. |
@@ -87,8 +87,9 @@ second time is tested.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
 own. A third random test plays 300 conversations with somebody who wants a table and answers what they are asked, while
-now and then the voice drops out, they cough, or a call fails, and while the application reports what the work has changed. The model in it is a program that does what a good one
-would. Everybody has to get an answer to everything they ask, and the table if they say yes, without long silences and
+now and then the voice drops out, they cough, or a call fails. The application reports what the work has changed, and
+sometimes that they have signed a form on their screen. The model in it is a program that does what a good one would, and
+sometimes it asks back before it takes down a correction. Everybody has to get an answer to everything they ask, and the table if they say yes, without long silences and
 without hearing the same thing over and over. This shows what the engine does. It does not show how well a real model
 plays its part.
 

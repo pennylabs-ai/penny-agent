@@ -79,7 +79,7 @@ with that choice.
 
 Finished acts are different. What is done stays done when something is forgotten, or when your application supplies
 another value: a balance changes because it was paid. It no longer counts for a want when the person has given another
-value for it.
+value for it, or has chosen another one in your application, if the fact says that they choose it there.
 
 ## Working backwards
 
@@ -149,16 +149,20 @@ the model is shown it in another form, so a text that it reads out cannot pass f
 A correction may be noted late, for example after the model has asked back. Any words that they have said since the old
 value was noted are good for a new one. Older words are not, or else a quote could bring back what has been corrected.
 While the model asks back ("Fifty, do you mean?"), the engine does not put its own question about the old value behind
-that, since "exactly" could be taken for a yes to it. It knows this from `asked`, so it depends on the model to list it.
+that, since "exactly" could be taken for a yes to it. It waits until they say something, or until your application
+supplies another value, at most three times in a row. It knows this from `asked`, so it depends on the model to list it.
 
 A note that says again what is known already changes nothing and starts nothing. It is different when people *ask* again.
-Then what they want comes first once more, what did not work is tried again, and what is done can be done another time,
-after a new yes if it takes one. If they have said nothing since, the model is told that it is done already, and to ask
-them first.
+Then what they want comes first once more, what did not work is tried again, and an act with a `confirm` line can be done
+another time, after a new yes. If they have said nothing since, the model is told that it is done already, and to ask them
+first. If the act used up a choice of theirs, they are asked which one it is to be now.
+
+A yes and a new wish can come in one sentence: "Yes, and the check-up as well." Then what they agreed to is started
+first, with the values of the question, and only then the new choice is written down.
 
 Whatever the model does, it is called at most eight times in a row while the person says nothing and your application
-supplies nothing that changes what there is to do. On a voice, a check-in after a long silence is one more call each time, `pace.nudges` of them and
-the goodbye.
+supplies nothing that changes what there is to do. On a voice, a check-in after a long silence is one more call each time,
+`pace.nudges` of them and the goodbye.
 
 **There are no phrase lists.** The engine normalizes text to find a quote in it and to compare a guess with what was said
 in the end. It cuts text into sentences by the Unicode rules. It never looks for particular words, and there is no place
@@ -187,7 +191,8 @@ Most of the time it does not come to that:
 - If a call to the model fails, it is made once more, and after that `fallback` is said. If the provider declines a
   request, asking the same again would not help. So `fallback` is said at once, and the model no longer sees the words
   that it was about. Some providers would otherwise decline everything that follows as well. If their words were read as
-  a yes by then, the engine goes ahead, and nobody has to say anything again.
+  a yes by then, the engine goes ahead, and nobody has to say anything again. Whatever else they said with that yes is
+  lost.
 
 A filler is worth little when an answer is fast, and something when it is slow. In a study with 54 people and virtual
 agents, natural fillers made delays of 4 and 6.5 seconds feel shorter, and made no difference at 1.5 seconds

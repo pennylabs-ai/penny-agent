@@ -228,8 +228,8 @@ theorem running_wear (s : State) (f : Fact) : running f (s.wear d) = running f s
   dsimp only [Function.comp, Run.wear]
   rw [current_wear]
 
-theorem lasting_wear (inputs : List Input) :
-    lasting a (inputs.map (Input.wear d)) = (lasting a inputs).map (Input.wear d) := by
+theorem lasting_wear (w : Work) (inputs : List Input) :
+    lasting a w (inputs.map (Input.wear d)) = (lasting a w inputs).map (Input.wear d) := by
   unfold lasting; rw [List.filter_map]; rfl
 
 theorem blocked_wear (s : State) (f : Fact) (w : Work) :
@@ -251,13 +251,13 @@ theorem blocked_wear (s : State) (f : Fact) (w : Work) :
   rw [tried, failed]
   generalize (s.failures.filter fun x => x.fact == f.name) = l
   rw [List.any_map, List.length_map, List.getLast?_map, Option.map_map, List.find?_map]
-  have : ((fun x : Failure => !x.broke && !x.again && current (lasting a x.inputs) (s.wear d).known)
-      ∘ Failure.wear d) = fun x => !x.broke && !x.again && current (lasting a x.inputs) s.known := by
+  have : ((fun x : Failure => !x.broke && !x.again && current (lasting a w x.inputs) (s.wear d).known)
+      ∘ Failure.wear d) = fun x => !x.broke && !x.again && current (lasting a w x.inputs) s.known := by
     funext x
     dsimp only [Function.comp, Failure.wear, State.wear]
     rw [lasting_wear, current_wear]
   rw [this]
-  cases l.find? fun x => !x.broke && !x.again && current (lasting a x.inputs) s.known <;> rfl
+  cases l.find? fun x => !x.broke && !x.again && current (lasting a w x.inputs) s.known <;> rfl
 
 theorem settledWork_wear (s : State) (f : Fact) :
     settledWork a f (s.wear d) = settledWork a f s := by
@@ -279,6 +279,14 @@ theorem unfit_wear {k : Known} {fact : String} {g : Fact} (name : k.fact = fact)
   | false =>
     dsimp only
     rw [name, d.plain fact k.value (by rw [isSecret_of find, secret])]
+
+/-- Putting the ways in another order adds none. -/
+theorem mem_sorted {f : Fact} {s : State} {group : List Way} {way : Way}
+    (h : way ∈ sorted f s group) : way ∈ group := by
+  unfold sorted at h
+  split at h
+  · exact h
+  · rcases List.mem_append.mp h with h | h <;> exact (List.mem_filter.mp h).1
 
 theorem todo_wear (s : State) : ∀ (fuel : Nat) (name : String),
     todo a (s.wear d) fuel name = todo a s fuel name := by
@@ -312,11 +320,12 @@ theorem todo_wear (s : State) : ∀ (fuel : Nat) (name : String),
       split
       · rfl
       · congr 1
+        rw [show sorted f (s.wear d) group = sorted f s group from rfl]
         refine List.map_congr_left fun way hw => ?_
         rw [List.flatMap_def, List.flatMap_def]
         congr 1
         refine List.map_congr_left fun n hn => ?_
-        rw [holds way hw n hn]
+        rw [holds way (mem_sorted hw) n hn]
         split
         · rfl
         · rw [show (s.wear d).known = s.known.map (Known.wear d) from rfl, look_wear, ih]
@@ -628,7 +637,14 @@ theorem settledWork_lock (s : State) (f : Fact) :
   rw [lock_same (fun f => settledWork (a.lock known) f s)
     (by intro f _ how; simp [settledWork, how]) f]
   unfold settledWork blocked lasting
-  simp only [isConfirm_lock]
+  have drifts : ∀ f : Fact, (f.lock known).drifts = f.drifts :=
+    lock_same Fact.drifts (by intro f _ how; simp [Fact.drifts, Fact.supplied, how])
+  simp only [isConfirm_lock, asked_lock _ drifts]
+
+theorem sorted_lock (s : State) (f : Fact) (group : List Way) :
+    sorted (f.lock known) s group = sorted f s group := by
+  unfold sorted Fact.only Fact.uses
+  simp only [lock_allNeeds]
 
 theorem todo_lock (s : State) : ∀ (fuel : Nat) (name : String),
     todo (a.lock known) s fuel name = todo a s fuel name := by
@@ -643,7 +659,7 @@ theorem todo_lock (s : State) : ∀ (fuel : Nat) (name : String),
     | none => rfl
     | some f =>
       simp only [Option.map_some, holds_lock, settledWork_lock, finalStep_lock, lock_allNeeds,
-        find_lock, ih]
+        find_lock, sorted_lock, ih]
       have go : ∀ x y : List Todo, x = y →
           (if f.holds s = true then []
             else if (!(settledWork a f s).isEmpty) = true then settledWork a f s

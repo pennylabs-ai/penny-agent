@@ -513,8 +513,7 @@ theorem onTold_known {now : Time} {fact : String} {f : Fact} (find : a.find fact
   dsimp only
   rw [how]
   dsimp only
-  repeat' split
-  all_goals exact ⟨rfl, rfl⟩
+  exact ⟨(onMoved_same f _ s _).known, (onMoved_same f _ s _).out⟩
 
 theorem step_between (ok : Checked a) {now : Time} {e : Event} {log : List Entry} {s : State}
     (h : Between a log s) : Between a (during log e (step a now e s)) (step a now e s) := by
@@ -571,6 +570,8 @@ theorem step_between (ok : Checked a) {now : Time} {e : Event} {log : List Entry
         rw [find] at hk
         dsimp only at hk
         rw [how] at hk
+        dsimp only at hk
+        rw [(onMoved_same f _ _ _).known] at hk
         have other := (forget_mem hk).2
         rw [ite_eq_right (by rw [name] at other; simpa using Ne.symm (by simpa using other))]
         exact old k (forget_mem hk).1 rfl rfl
@@ -580,7 +581,7 @@ theorem step_between (ok : Checked a) {now : Time} {e : Event} {log : List Entry
         dsimp only
         cases value with
         | some v => rw [(onTold_known find how v _).2]; rfl
-        | none => unfold onTold; rw [find]; dsimp only; rw [how]; rfl
+        | none => unfold onTold; rw [find]; dsimp only; rw [how]; exact (onMoved_same f _ _ _).out
       rw [during_first out]; exact past
   · refine changes_mid ok (.trans took.2 later) ⟨ready, fun k hk supplied => ?_, ?_⟩
     · rw [lastTold_snoc]

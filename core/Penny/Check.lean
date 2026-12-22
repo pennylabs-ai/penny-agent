@@ -45,6 +45,14 @@ def needProblems (a : Agent) (f : Fact) : List String :=
           if g.best.covers n.trust then none
           else some (f.name ++ " needs " ++ n.fact ++ " to be more certain than it can ever be")
 
+/-- How a line can name a fact that is only one way to meet a need. -/
+def eitherHint (a : Agent) (f : Fact) (fact : String) : String :=
+  let groups := f.allNeeds.filter fun group => 1 < group.length && group.any fun way => way.any fun n => n.fact == fact
+  if groups.isEmpty then ""
+  else if groups.any fun group => group.any fun way => way.any fun n => a.isSecret n.fact then
+    ". Its either has a secret in it, so no line can name that. Put it behind a lookup that is not secret, and name the lookup"
+  else ". Use the name of its either in the line"
+
 /-- A line may only use values that are certain to be there when it is spoken, and no secrets. -/
 def lineProblems (a : Agent) (f : Fact) (what : String) (line : Line) (more : List String) :
     List String :=
@@ -57,7 +65,7 @@ def lineProblems (a : Agent) (f : Fact) (what : String) (line : Line) (more : Li
             !group.isEmpty && group.all fun way => way.any fun n => facts.contains n.fact
       let label := "{" ++ " or ".intercalate facts ++ "}"
       let why := if facts.any (f.needed.contains ·) then
-          ", which it may have to do without. Use the name of the either: it stands for whichever of its facts hold"
+          ", which it may have to do without" ++ facts.foldl (fun hint x => if hint.isEmpty then eitherHint a f x else hint) ""
         else ", which it does not need"
       (if sure then [] else ["the " ++ what ++ " of " ++ f.name ++ " uses " ++ label ++ why])
       ++ facts.filterMap fun fact =>
@@ -88,8 +96,7 @@ def consentProblems (a : Agent) (f : Fact) (line : Line) : List String :=
     | some g =>
       if !g.open || g.secret || (Line.facts line).contains fact then none
       else some (f.name ++ " asks for a yes without mentioning {" ++ fact ++ "}"
-        ++ if f.allNeeds.any fun group => 1 < group.length && group.any fun way => way.any fun n => n.fact == fact then
-            ". Use the name of its either in the line" else "")
+        ++ eitherHint a f fact)
 
 /-- The yes has to be about everything that the work is done with. -/
 def coverProblems (a : Agent) (f : Fact) : List String :=
