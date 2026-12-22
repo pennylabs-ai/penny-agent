@@ -54,6 +54,13 @@ test("a visit is moved after a yes, exactly once", async () => {
   assert.deepEqual(stage.errors, []);
 });
 
+test("an answer without a single word is an answer", async () => {
+  const { stage, clinic } = await toConfirmation(() => "yes", { say: "Never spoken." }, { say: "Anything else?" });
+  await stage.says("👍");
+  assert.deepEqual(stage.model.exchanges.map((e) => e.reply), ["👍"]);
+  assert.equal(clinic.moves.length, 1);
+});
+
 test("a no does nothing, and the same question is not put again", async () => {
   const { stage, clinic } = await toConfirmation(() => "no", { say: "No problem. What would suit you better?", note: { want: "reschedule" } });
   await stage.says("hmm, no");

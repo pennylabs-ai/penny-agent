@@ -18,8 +18,8 @@ echo "- the stored traces"
 "$penny/traces" 1 30 60 > "$fresh"
 gzip -dc "$stored" 2>/dev/null | cmp -s - "$fresh" || gzip -n -9 < "$fresh" > "$stored"
 
-echo "- types and tests"
-(cd typescript && npx tsc --noEmit && npm test --silent)
+echo "- types, the code in the docs, and tests"
+(cd typescript && npm run --silent check && npm test --silent)
 
 seed=${SEED:-$(date +%s)}
 echo "- new random conversations, in Lean and in TypeScript (SEED=$seed)"

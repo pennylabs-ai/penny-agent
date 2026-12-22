@@ -2,6 +2,7 @@
 .lake/
 node_modules/
 dist/
+from-docs/
 .DS_Store
 .env
 *.log

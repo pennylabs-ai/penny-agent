@@ -6,14 +6,15 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "check": "tsc --noEmit",
+    "check": "npm run --silent docs && tsc --noEmit",
+    "docs": "node test/docs.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "render": "cd ../core && lake exe render typescript ../typescript/src/core.ts",
     "chat": "node examples/chat.ts",

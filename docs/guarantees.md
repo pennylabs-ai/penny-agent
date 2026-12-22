@@ -1,0 +1,83 @@
+# Guarantees
+
+What Penny promises, what stands behind each promise, and where it ends.
+
+## What the theorems are about
+
+The core is one pure function, `step`: it takes the agent, the time, an event and the state, and gives the next state
+with a list of things to do. Everything that reaches the core is an event: what somebody said, what the model said or
+noted, what your code returned, the passing of time.
+
+Each theorem is about a **whole conversation**: any agent that passed the start-up check, and any list of events, in any
+order and at any time. A model that is wrong, slow or talked into something is just another list of events. So is a
+person who lies, or a reply that comes twice. Nothing is assumed about them.
+
+The theorems are in [`Guarantees.lean`](../core/Penny/Proofs/Guarantees.lean) and
+[`Secrets.lean`](../core/Penny/Proofs/Secrets.lean). [`Proofs.lean`](../core/Proofs.lean) fails to build if one of them
+rests on anything but Lean's three standard axioms, and CI has Lean's kernel check every proof a second time.
+
+## What is proved
+
+| Theorem | In words |
+|---|---|
+| `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from the person's yes. Never from a model. |
+| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else. Every value that the act is handed was in the question, unchanged. |
+| `button` | If the question wants a button, nothing but the button counts. |
+| `once` | At no point have more acts been started with a yes than the person has given. |
+| `no_repeat` | Before an act is started again, every earlier start of it was answered with a clear "done" or "no". An error or a timeout is not an answer. |
+| `picked` | What was picked is one of the items that your code offered, with your value for it. |
+| `look_inputs` | Nothing outlives a value that it was made from. Only finished acts stay done when something is forgotten. |
+| `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it. |
+| `never_talks_over` | From the moment somebody starts to speak until they have finished, nothing is said, not even a filler, whatever else happens. |
+| `secrets_kept` | What the model is shown is the same whatever the values of secret facts are. |
+| `locks_hold` | What the model is shown is the same whatever is written in reference texts whose needs are not met. |
+
+A theorem can be true for a boring reason, for example because nothing is ever started. So `Proofs.lean` also runs an
+agent for which a table is booked when the reply is read as a yes, and not when it is read as anything else.
+
+## What is tested, and not proved
+
+**That the TypeScript core does what the Lean core does.** It is generated, by a program that is not verified. Every
+change is checked against stored traces from Lean, and against new random conversations: both cores get the same events,
+and after each one the whole state has to be the same.
+
+**That the TypeScript around the core does its part.** It calls the models, runs your code, keeps the time and passes on
+words. It is written by hand and small, and it is tested with a scripted model and an artificial clock, also with
+thousands of random conversations in which everything goes wrong that can.
+
+**That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
+own. They show what the engine does. They do not show how well a model plays its part.
+
+## What is neither
+
+**What the model says in its own words.** Nobody can prove that a sentence is true. The model is told what is known and
+done, and that it must not claim anything else, and the important lines are not up to it: confirmations, results and
+notices are your words, said by the engine. But it can still get a detail of the opening hours wrong, or promise
+something. If a sentence must be right, make it a `say`, a `confirm` or a `done`.
+
+**Whether spoken words were a yes.** The engine makes sure that the question was heard, that the reply came after it,
+that it is read by itself, and that a yes covers nothing else. The reading is a model's judgement, and it can be wrong.
+Where that is too much of a risk, use `button: true`, or ask for something that your own system can check.
+
+**What the model notes.** For an `ask` or a `pick` it has to quote words that were really said, and the engine checks
+that they were. Whether "the fifth" means the 5th of January is still its judgement. That is why the question reads the
+values back.
+
+**What people say themselves.** `secret` covers what the engine keeps. If somebody says a card number aloud, it is in
+the conversation, and the model and its provider see it. Let such things go through a keypad or a form, and hand the
+result to the conversation with `tell`.
+
+**Your code.** If `do` returns someone else's record, the engine will take its word for it. Check authorization in your
+own system as well: the engine is a second line of defence and not a replacement for the first.
+
+**More than one conversation.** The guarantees hold within one. `tries: 3` does not stop somebody from calling back.
+Count those attempts in your system, and use the `key` that `do` receives, so that a retry does not do the work twice.
+
+**The law.** An opening that says it is an AI, a notice that has to be heard, a way to reach a person and a complete log
+are tools for complying with rules. Which ones apply to you, and whether you meet them, is not something that a library
+can promise.
+
+## Reporting a gap
+
+If you find a conversation in which one of these does not hold, its log is all that is needed to reproduce it. Take
+personal data out before you share one.
