@@ -138,7 +138,7 @@ In a phone call, silence is the worst answer, so the engine is built around it.
   words that were more than a filler.
 
 In the [examples](typescript/examples/README.md#what-came-of-it), half of the replies began within 1.0 seconds with
-`gemini-3.6-flash`, and within 0.6 seconds with `gemini-3.5-flash-lite`.
+`gemini-3.6-flash`, and within 0.5 seconds with `gemini-3.5-flash-lite`.
 
 ## Try it
 

@@ -150,9 +150,9 @@ test("nothing is checked before everything is done", async () => {
 
 test("what they say while they are asked something else is no yes to that", async () => {
   const amount = ask("the amount", { as: number });
-  const rate = lookup("the rate", { needs: { amount }, limit: 10, do: async () => (await sleep(80), 2) });
+  const rate = lookup("the rate", { needs: { amount }, limit: 10, do: async () => (await sleep(250), 2) });
   const pay = act("pay", { needs: { amount, rate }, confirm: "Pay {amount} at {rate}?", do: () => {} });
-  const person = new ScriptedModel([{ say: "Pay 20" }, { say: "Yes, please.", after: 150 }, { say: "Bye. <hang-up>" }]);
+  const person = new ScriptedModel([{ say: "Pay 20" }, { say: "Yes, please.", after: 500 }, { say: "Bye. <hang-up>" }]);
   const trial = await one(agent({ role: "x", opening: "Hi.", can: { pay } }), { given: {}, person: "You want to pay." }, [
     { say: "", note: { want: ["pay"], facts: [{ fact: "amount", value: "20", quote: "20" }] } },
     { say: "Would you like to hear about our savings account meanwhile?" },
@@ -161,6 +161,50 @@ test("what they say while they are asked something else is no yes to that", asyn
   const question = "engine: Pay 20 at 2?";
   assert.ok(said.indexOf(question) < said.indexOf("them: Yes, please."), said.join("\n"));
   assert.equal(said[said.indexOf("them: Yes, please.") + 1], question);
+});
+
+test("the clock stands still while a model makes up what they say", async () => {
+  // They take far longer than the agent waits for anybody.
+  const person = new ScriptedModel([{ say: "Pay 20", after: 400 }, { say: "Yes", after: 400 }, { say: "Bye. <hang-up>", after: 400 }]);
+  const [trial] = await evaluate(makeBank(), [{ name: "slow", given: { account: "A-1" }, person: "You want to pay." }], {
+    model: new ScriptedModel([wantsToPay("20"), ...Array<Line>(9).fill({ say: "" })], yes), person, pace: { quiet: 250, nudges: 1 },
+  });
+  assert.deepEqual(trial!.problems, []);
+  assert.equal(trial!.talk!.state.deeds.length, 1);
+  assert.equal(trial!.talk!.state.nudged, 0);
+  assert.ok(trial!.talk!.log.length < 60, `${trial!.talk!.log.length} steps`); // It does not go round in circles either.
+  // Somebody who is silent on purpose is asked whether they are still there.
+  const quiet = await evaluate(makeBank(), [{ name: "silent", person: ["Hi", () => sleep(300)] }], {
+    model: new ScriptedModel([{ say: "Hello." }, { say: "Are you still there?" }, ...Array<Line>(9).fill({ say: "" })]), pace: { quiet: 100, nudges: 5 },
+  });
+  assert.ok(lines(quiet[0]!).includes("model: Are you still there?"), lines(quiet[0]!).join("\n"));
+});
+
+test("a played person may fall silent, and the agent hangs up in the end", async () => {
+  const goodbye: Line[] = [{ say: "Hello." }, { say: "Are you still there?" }, { say: "Goodbye then." }];
+  const silent = (pace: object) => evaluate(makeBank(), [{ name: "silent", person: "You say hi, and then nothing." }], {
+    model: new ScriptedModel([...goodbye, ...Array<Line>(9).fill({ say: "" })]), person: says("Hi", ...Array<string>(30).fill("")), pace,
+  });
+  const [trial] = await silent({ quiet: 60, nudges: 1 });
+  assert.deepEqual(trial!.problems, []);
+  assert.deepEqual(lines(trial!).slice(-3), ["model: Are you still there?", "model: Goodbye then.", "engine: (ends the conversation)"]);
+  // In a chat nobody asks, so that is the end of it.
+  const [chat] = await silent({});
+  assert.deepEqual(chat!.problems, []);
+  assert.equal(lines(chat!).at(-1), "model: Hello.");
+});
+
+test("what was due while the clock stood still is not forgotten", async () => {
+  // The rate arrives while they think, and the answer to it hangs. They then press a button that is not there.
+  const rate = lookup("the rate", { limit: 10, do: async () => (await sleep(60), 2) });
+  const person = new ScriptedModel([{ say: "The rate?" }, { say: "<press-yes>", after: 200 }, { say: "Bye. <hang-up>" }]);
+  const [trial] = await evaluate(agent({ role: "x", opening: "Hi.", can: { rate } }), [{ name: "a", person: "You want to know the rate." }], {
+    model: new ScriptedModel([{ say: "", note: { want: ["rate"] } }, { say: "It takes a while." }, { say: "Too late.", after: 500 }, { say: "It is 2." }, ...Array<Line>(6).fill({ say: "" })]),
+    person, pace: { limit: 80 },
+  });
+  assert.deepEqual(trial!.problems, []);
+  assert.ok(lines(trial!).includes("model: It is 2."), lines(trial!).join("\n"));
+  assert.ok(!lines(trial!).includes("model: Too late."));
 });
 
 test("an agent that cannot be made is a problem of that trial alone", async () => {

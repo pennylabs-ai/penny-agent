@@ -168,13 +168,15 @@ def openLines (a : Agent) (s : State) : List String :=
 def Agent.aboutOf (a : Agent) (fact : String) : String :=
   ((a.find fact).map fun f => f.name ++ " (" ++ f.about ++ ")").getD fact
 
-def Todo.describe (a : Agent) (hints : List Note) (t : Todo) : Option String :=
+def Todo.describe (a : Agent) (s : State) (t : Todo) : Option String :=
   match t with
   | .ask fact =>
-    some ("You still need " ++ a.aboutOf fact ++ "."
-      ++ match hints.find? fun h => h.fact == fact with
-        | some h => " They have said \"" ++ h.quote ++ "\" for it before the choices were known. If that fits only one of them, note that one, with \"" ++ h.quote ++ "\" as the quote, and do not ask."
-        | none => if a.isPick fact then " If something that they have said fits only one of the choices, note that one, with what they said as the quote, and do not ask." else "")
+    some (match s.hints.find? fun h => h.fact == fact with
+      | some h => "Note " ++ a.aboutOf fact ++ " now. Before the choices were known, they have said \"" ++ h.quote ++ "\" for it. Note the one that this fits, with \"" ++ h.quote ++ "\" as the quote. Ask them only if it fits none of the choices, or more than one."
+      | none => "You still need " ++ a.aboutOf fact ++ "."
+        ++ if !a.isPick fact then ""
+          else if recalls a s fact then " Look at what they have said for it so far, and not taken back since. If it fits only one of the choices, note that one now, with what they said as the quote. Ask them only if it fits none of the choices, or more than one."
+          else " If their last words for it fit only one of the choices, note that one, with those words as the quote, and do not ask.")
   | .outside fact =>
     some ("You still need " ++ a.aboutOf fact
       ++ ". You cannot note it: the application supplies it. If that takes something from them, ask them to do it.")
@@ -189,7 +191,7 @@ def Todo.describe (a : Agent) (hints : List Note) (t : Todo) : Option String :=
 
 def wantLines (a : Agent) (s : State) : List String :=
   s.wants.flatMap fun w =>
-    ["They want " ++ a.aboutOf w ++ "."] ++ (plan a s w).filterMap fun t => t.describe a s.hints
+    ["They want " ++ a.aboutOf w ++ "."] ++ (plan a s w).filterMap fun t => t.describe a s
 
 /-- The words in which a question was put. -/
 def questionLines (a : Agent) (s : State) : List String :=

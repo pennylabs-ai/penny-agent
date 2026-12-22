@@ -81,8 +81,8 @@ const doctor = pick("which doctor they want to see", { doctors });
 people can go on talking, and change what it was started with. A pure calculation need not be async.
 
 `lookup` runs by itself as soon as it is needed and its own needs are met, and again when anything it was made from has
-changed. `text` says how the result reads, and `refresh` how long it is good for. `wait` is said if it takes a while,
-and `limit` is how long it may take.
+changed. `text` says how the result reads, and `refresh` how long it is good for. `wait` is said if
+there would be a long silence otherwise (see `pace` [below](#the-agent)), and `limit` is how long it may take.
 
 `choices` makes a list to pick from: the values for your code, and the texts for people. `pick` lets them choose. The
 model can only note an item of the list, so it cannot invent one. If it writes only a part of the text, that has to fit
@@ -545,8 +545,9 @@ for (const { eval: { name }, problems, transcript } of trials) {
 - `given` supplies values of your application, and `agent` another agent for one eval, such as one whose systems are down.
 - A model does not do the same every time, so once tells little. `times` says how often each eval is tried, and `atOnce` how
   many conversations are held at the same time. With many at once, providers answer more slowly.
-- `person` and `judge` in the options name other models for these two parts. If one of them hangs, it is asked again after
-  30 seconds, since that says nothing about your agent. `today` fixes the date, so that an eval means the same next year.
+- `person` and `judge` in the options name other models for these two parts. How long they take says
+  nothing about your agent. So the clock of the conversation stands still while a model makes up what somebody says, and
+  a model that hangs is asked again after 30 seconds. `today` fixes the date, so that an eval means the same next year.
 - Every trial has its `delays`, so an eval run also shows how long people would wait. Give it `pace: voicePace` to hold the
   conversations at the pace of a phone call.
 

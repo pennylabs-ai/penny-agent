@@ -430,7 +430,7 @@ for (const asks of [1, 3]) {
   }
 }
 
-/** They answer a question, and "Let me see." is said while that is still being read. */
+/** They answer a question, and "One moment." is said while that is still being read. */
 const waiting = async (reply: string, next: Line, read: (reply: string) => "yes" | "other") => {
   const booked: string[] = [];
   const time = ask("the time");
@@ -447,7 +447,7 @@ const waiting = async (reply: string, next: Line, read: (reply: string) => "yes"
   await stage.begin();
   await stage.says("Book it at 6", 5000);
   await stage.says(reply, 1300);
-  assert.equal(stage.reply, "Let me see.");
+  assert.equal(stage.reply, "One moment.");
   return { stage, booked };
 };
 

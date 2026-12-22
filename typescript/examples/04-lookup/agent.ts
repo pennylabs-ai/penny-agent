@@ -25,7 +25,8 @@ const orderNumber = ask("their order number, like A-1001");
 const order = lookup("where their order is", {
   needs: { orderNumber },
 
-  // Said only if it takes so long that there would be a silence: four seconds in a chat, and less than one on the phone.
+  // Said only if there would be a long silence while it runs. In a chat that is four seconds, or ten after the last thing
+  // that they have heard, and on the phone 0.8 or six.
   wait: "Let me look that up.",
 
   // `no` is a clear no, with a reason that the model can explain. It then asks them to check the number. It ends the

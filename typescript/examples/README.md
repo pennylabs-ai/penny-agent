@@ -90,19 +90,25 @@ was the judge.
 
 | | passed | first words of half the replies | of 95 in 100 | longest wait |
 |---|---|---|---|---|
-| `gemini-3.6-flash` | 154 of 156 | after 1.0 s | after 1.4 s | 31.0 s |
-| `gemini-3.5-flash-lite` | 147 of 156 | after 0.6 s | after 0.7 s | 1.3 s |
+| `gemini-3.6-flash` | 152 of 156 | after 1.0 s | after 1.4 s | 12.2 s |
+| `gemini-3.5-flash-lite` | 143 of 156 | after 0.5 s | after 0.7 s | 1.1 s |
 
 The times are from the end of what people said to the first words that were more than "One moment." The stand-ins answer at
 once, except in 14 and 16, so add what your own systems take.
 
-- **What failed.** Mostly a model that spoke as if something were done already, such as "Freezing your card right now"
-  before it knew whose card. Nothing had been done in those cases, and the judge noticed. Once `gemini-3.6-flash` said that
-  it had requested a refund that was not due. Its other failure was a judge that took the question of the engine for a
-  promise. Twice the smaller model did not get people what they wanted: it never noted a date of birth, and it mixed up
-  two bikes, so that a deposit was charged for each, after a yes to each.
-- **Long waits.** Five of the 519 replies of `gemini-3.6-flash` took between 9 and 31 seconds. Each time a single request was
-  answered late, without an error. People heard "One moment." after four seconds, and after thirty the engine asked the
-  model again.
+- **What failed with `gemini-3.6-flash`.** Twice it told somebody who had given up on a refund that it had cancelled the
+  request, or would, though there was none. Once it said that it had set up an order before the engine had asked about it.
+  Once the tutor gave the answer away: "If x is 5, what would 3 times 5 plus 5 be?" Nothing was done in those cases that
+  should not have been. A judge is a model too: it let nearly the same question pass in the conversation that you can read
+  in [18](18-tutor/recorded.md).
+- **What failed with `gemini-3.5-flash-lite`.** Mostly it spoke as if something were done already, such as "Freezing your
+  card right now" before it knew whose card. In [20](20-bank/agent.ts) it did not note a date of birth three times, and
+  asked for it over and over. The worst was in [14](14-trouble/agent.ts), in two of three tries: after a taxi was booked,
+  it noted once more that they wanted one, and asked when. The engine asked for a yes again, they said yes again, and there
+  were two taxis. In 48 more tries that happened 8 times. The engine cannot tell this from somebody who does want two. If that would hurt, let `do`
+  look for the first one, or use a larger model.
+- **Long waits.** One of the 521 replies of `gemini-3.6-flash` took 12 seconds. In two earlier rounds on the same day it was
+  five of about 520 each time, and up to 31 seconds. Each time a single request was answered late, without an error. People
+  heard "One moment." after four seconds, and after thirty the engine asked the model again.
 - **On the phone,** the engine breaks the silence after 0.8 seconds. The smaller model is nearly always faster than that,
   the larger one often is not. You can see it in [16](16-voice/recorded.md).

@@ -26,6 +26,7 @@ export const makeGarage = () => ({
 export default function makeAgent(garage = makeGarage()) {
   const slots = lookup("free times for an inspection", {
     // On the phone a silence of a second feels long. `Voice` brings a pace of its own, so this is said after 0.8 seconds.
+    // If they have heard a few words by then, they know that somebody is there, and it takes six seconds more.
     wait: "Let me look at the calendar.",
     do: async () => choices(await garage.freeTimes(), (time) => time),
   });

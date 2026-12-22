@@ -1,5 +1,5 @@
 import * as core from "./core.ts";
-import { Conversation, type ConversationOptions } from "./conversation.ts";
+import { type Clock, Conversation, type ConversationOptions, systemClock } from "./conversation.ts";
 import { type Agent } from "./define.ts";
 import { type Delay, delays } from "./delays.ts";
 import type { Model } from "./model.ts";
@@ -111,8 +111,9 @@ async function hold(make: () => Agent, one: Eval, options: EvalOptions): Promise
   let handedOver = false;
   let left = false;
   let wake: (() => void) | undefined;
+  const clock = new PausableClock();
   const talk: Conversation = new Conversation(make(), {
-    model, reader, ...(today !== undefined && { today }), given: one.given ?? {},
+    model, reader, clock, ...(today !== undefined && { today }), given: one.given ?? {},
     output: {
       ...(pace && { pace }),
       say: (id) => talk.heard(id),
@@ -153,7 +154,8 @@ async function hold(make: () => Agent, one: Eval, options: EvalOptions): Promise
       // While they make up their mind, the agent may go on. What they say then is no answer to that.
       const seen = talk.state.talk.findLast((t) => t.who === "agent")?.id;
       const { asking } = talk;
-      const next = typeof one.person === "string" ? await play(person, one.person, talk) : one.person[turn];
+      const steps = talk.log.length;
+      const next = typeof one.person === "string" ? await clock.pausedFor(play(person, one.person, talk)) : one.person[turn];
       if (next === undefined) return;
       if (typeof next === "function") await next(talk);
       else {
@@ -161,6 +163,12 @@ async function hold(make: () => Agent, one: Eval, options: EvalOptions): Promise
         if (text !== "") talk.said(text, seen);
         if (next.includes(buttons.yes)) talk.press(true, asking);
         else if (next.includes(buttons.no)) talk.press(false, asking);
+        if (talk.log.length === steps && !next.includes(hangUp)) {
+          // They stay silent. That may go on until the agent checks in, if it ever does.
+          if (talk.spec.pace.quiet === 0) return;
+          const { nextId } = talk.state;
+          await waitWhile(() => !talk.state.over && talk.state.nextId === nextId, () => "nobody had said anything");
+        }
       }
       await settled();
       // Whoever is asked something on their way out still answers.
@@ -192,6 +200,41 @@ async function hold(make: () => Agent, one: Eval, options: EvalOptions): Promise
     if (holds !== true) problems.push(`${holds === false ? "not true" : "could not be judged"}: ${JSON.stringify(statement)} ${why}`);
   }
   return { eval: one, problems, verdicts, transcript: all, delays: delays(talk.spec, talk.log), talk };
+}
+
+/** Stands still while a model makes up what somebody says next. Otherwise the agent would ask whether they are still
+ * there, or hang up, because that model is slow. */
+class PausableClock implements Clock {
+  #lost = 0;
+  #pausedAt: number | undefined;
+  readonly #due = new Set<() => void>();
+
+  now(): number {
+    return (this.#pausedAt ?? systemClock.now()) - this.#lost;
+  }
+
+  at(time: number, call: () => void): () => void {
+    const ring = (): void => void (this.#pausedAt === undefined ? call() : this.#due.add(ring));
+    const cancel = systemClock.at(time + this.#lost, ring);
+    return () => {
+      cancel();
+      this.#due.delete(ring);
+    };
+  }
+
+  async pausedFor<T>(work: Promise<T>): Promise<T> {
+    this.#pausedAt = systemClock.now();
+    try {
+      return await work;
+    } finally {
+      this.#lost += systemClock.now() - this.#pausedAt;
+      this.#pausedAt = undefined;
+      // They are too early by now, which does no harm.
+      const due = [...this.#due];
+      this.#due.clear();
+      for (const ring of due) ring();
+    }
+  }
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

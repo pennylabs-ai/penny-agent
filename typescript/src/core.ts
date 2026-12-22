@@ -660,6 +660,8 @@ export interface State {
   /** The question that they said yes to with what they said last. */
   readonly agreed: string | null;
   readonly fillers: number;
+  /** How many have been said since the beginning. They take turns. */
+  readonly filled: number;
   /** How often in a row we were not heard to the end, although nobody interrupted us. */
   readonly missed: number;
   /** Nobody is talking. Check in at this time. */
@@ -677,8 +679,9 @@ export interface State {
    */
   readonly sought: readonly string[];
   /**
-   * What they have said for a choice before there was anything to choose from, as the model noted it. It is
-   * reminded of that as soon as the choices are there.
+   * What they have just said for a choice before there was anything to choose from, as the model noted it. It
+   * is reminded of that as soon as the choices are there. It ends when they say something else, because that may
+   * have taken it back.
    */
   readonly hints: readonly Note[];
   /**
@@ -700,8 +703,8 @@ export interface State {
 }
 
 /** Builds State, filling in the defaults of the core. */
-export function makeState(init: Init<State, "known" | "wants" | "leaning" | "runs" | "failures" | "deeds" | "asides" | "talk" | "hidden" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "calls" | "lost" | "person" | "owed" | "unanswered" | "agreed" | "fillers" | "missed" | "quiet" | "patient" | "recheck" | "sought" | "hints" | "rechecks" | "lacked" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">): State {
-  return withDefaults<State, "known" | "wants" | "leaning" | "runs" | "failures" | "deeds" | "asides" | "talk" | "hidden" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "calls" | "lost" | "person" | "owed" | "unanswered" | "agreed" | "fillers" | "missed" | "quiet" | "patient" | "recheck" | "sought" | "hints" | "rechecks" | "lacked" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">({
+export function makeState(init: Init<State, "known" | "wants" | "leaning" | "runs" | "failures" | "deeds" | "asides" | "talk" | "hidden" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "calls" | "lost" | "person" | "owed" | "unanswered" | "agreed" | "fillers" | "filled" | "missed" | "quiet" | "patient" | "recheck" | "sought" | "hints" | "rechecks" | "lacked" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">): State {
+  return withDefaults<State, "known" | "wants" | "leaning" | "runs" | "failures" | "deeds" | "asides" | "talk" | "hidden" | "receipts" | "question" | "asked" | "declined" | "thought" | "news" | "unread" | "latest" | "due" | "refused" | "extra" | "calls" | "lost" | "person" | "owed" | "unanswered" | "agreed" | "fillers" | "filled" | "missed" | "quiet" | "patient" | "recheck" | "sought" | "hints" | "rechecks" | "lacked" | "nudged" | "lull" | "leaving" | "over" | "nextId" | "out">({
     known: [],
     wants: [],
     leaning: [],
@@ -729,6 +732,7 @@ export function makeState(init: Init<State, "known" | "wants" | "leaning" | "run
     unanswered: false,
     agreed: null,
     fillers: 0,
+    filled: 0,
     missed: 0,
     quiet: null,
     patient: false,
@@ -1213,6 +1217,19 @@ export function factUsed(f: Fact, value: Value, s: State): boolean {
     )
   ) ||
   s.known.some((k) => k.fact === f.name && k.spent && k.value.data === value.data);
+}
+
+/**
+ * Not only their last words may tell what they want for `fact`. If something has been done with an answer
+ * already, older words may have been about that, and if it no longer counts, they would not be taken.
+ */
+export function recalls(a: Agent, s: State, fact: string): boolean {
+  return (mapSome(
+    agentFind(a, fact),
+    (f) => f.lasts === null && !factLapsed(f, s.known)
+  ) ?? false) &&
+  !s.deeds.some((d) => agentLeads(a, agentDepth(a), d.fact, fact)) &&
+  !s.known.some((k) => k.fact === fact && k.spent);
 }
 
 export function needHolds(n: Need, known: readonly Known[]): boolean {
@@ -2125,22 +2142,28 @@ export function agentAboutOf(a: Agent, fact: string): string {
   return mapSome(agentFind(a, fact), (f) => `${f.name} (${f.about})`) ?? fact;
 }
 
-export function todoDescribe(a: Agent, hints: readonly Note[], t: Todo): string | null {
+export function todoDescribe(a: Agent, s: State, t: Todo): string | null {
   switch (t.kind) {
     case "ask": {
       const fact = t.fact;
       let it1: string;
-      const h2 = hints.find((h) => h.fact === fact) ?? null;
+      const h2 = s.hints.find((h) => h.fact === fact) ?? null;
       if (h2 !== null) {
-        it1 = ` They have said "${h2.quote}" for it before the choices were known. If that fits only one of them, note that one, with "${h2.quote}" as the quote, and do not ask.`;
+        it1 = `Note ${agentAboutOf(
+          a,
+          fact
+        )} now. Before the choices were known, they have said "${h2.quote}" for it. Note the one that this fits, with "${h2.quote}" as the quote. Ask them only if it fits none of the choices, or more than one.`;
       } else {
-        if (agentIsPick(a, fact)) {
-          it1 = " If something that they have said fits only one of the choices, note that one, with what they said as the quote, and do not ask.";
-        } else {
-          it1 = "";
-        }
+        it1 = `You still need ${agentAboutOf(
+          a,
+          fact
+        )}.${!agentIsPick(a, fact)
+          ? ""
+          : recalls(a, s, fact)
+            ? " Look at what they have said for it so far, and not taken back since. If it fits only one of the choices, note that one now, with what they said as the quote. Ask them only if it fits none of the choices, or more than one."
+            : " If their last words for it fit only one of the choices, note that one, with those words as the quote, and do not ask."}`;
       }
-      return `You still need ${agentAboutOf(a, fact)}.${it1}`;
+      return it1;
     }
     case "outside": {
       const fact2 = t.fact;
@@ -2181,14 +2204,7 @@ export function wantLines(a: Agent, s: State): readonly string[] {
   return s.wants.flatMap(
     (w) => [
       `They want ${agentAboutOf(a, w)}.`,
-      ...filterMap(
-        plan(a, s, w),
-        (t) => todoDescribe(
-          a,
-          s.hints,
-          t
-        )
-      )
+      ...filterMap(plan(a, s, w), (t) => todoDescribe(a, s, t))
     ]
   );
 }
@@ -3672,6 +3688,7 @@ export function hear(text: string, plain: string, seen: number | null, s: State)
     ),
     unread: true,
     latest: s.unread ? s.latest : s.nextId,
+    hints: [],
     nextId: s.nextId + 1
   };
 }
@@ -3838,7 +3855,14 @@ export function onMaybe(a: Agent, now: Time, text: string, plain: string, s: Sta
   }
   const s3 = dropThought(s2);
   const next = think(a, now, plain, text, hear(text, plain, null, s3));
-  return { ...next, talk: s3.talk, question: s3.question, unread: s3.unread, latest: s3.latest };
+  return {
+    ...next,
+    talk: s3.talk,
+    question: s3.question,
+    unread: s3.unread,
+    latest: s3.latest,
+    hints: s3.hints
+  };
 }
 
 /** A button leaves nothing to read. */
@@ -4279,7 +4303,8 @@ export function onLost(a: Agent, call: number, declined: boolean, s: State): Sta
           (x) => x.who === "person" && s2.latest <= x.id
         ).map((x2) => x2.id)
       ],
-    lost: declined ? s2.lost : s2.lost + 1
+    lost: declined ? s2.lost : s2.lost + 1,
+    hints: final ? [] : s2.hints
   };
   if (!final && s3.lost < 2 || s3.person) {
     return { ...s3, news: true };
@@ -4484,14 +4509,6 @@ export function coming(a: Agent, s: State): boolean {
   return pending(a, s) || s.runs.some((r) => !r.late && runAbout(r, a));
 }
 
-/** Not the same words each time that they have to wait. */
-export function nextFiller(a: Agent, s: State): string {
-  const turns = s.talk.filter((t) => t.who === "person").length;
-  return (a.fillers.slice(
-    mod(Math.max(0, turns - 1) + s.fillers, a.fillers.length)
-  )[0] ?? null) ?? "";
-}
-
 /** It is time to break the silence. That is no answer, so one is still owed. */
 export function filler(a: Agent, s: State): State {
   const s2: State = { ...s, owed: null };
@@ -4510,11 +4527,12 @@ export function filler(a: Agent, s: State): State {
     const r2 = untold2;
     next = tellWait(a, r2, s2);
   } else {
+    const text = (a.fillers.slice(mod(s2.filled, a.fillers.length))[0] ?? null) ?? "";
     const src = utter(
       {
         id: 0,
         who: "agent",
-        text: nextFiller(a, s2),
+        text,
         plain: "",
         hearing: "heard",
         own: false,
@@ -4527,7 +4545,7 @@ export function filler(a: Agent, s: State): State {
       },
       s2
     );
-    next = { ...src, fillers: s2.fillers + 1 };
+    next = { ...src, fillers: s2.fillers + 1, filled: s2.filled + 1 };
   }
   return { ...next, unanswered: s2.unanswered };
 }

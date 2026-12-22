@@ -740,6 +740,7 @@ or have heard something else since, these words are not an answer to it. -/
 def hear (text plain : String) (seen : Option Nat) (s : State) : State :=
   { s with
     latest := if s.unread then s.latest else s.nextId
+    hints := []
     unread := true
     nextId := s.nextId + 1
     talk := s.talk ++ [{ id := s.nextId, who := .person, text := text, plain := plain, seen := seen }]
@@ -843,7 +844,7 @@ def onMaybe (a : Agent) (now : Time) (text plain : String) (s : State) : State :
   else
     let s := dropThought s
     let next := think a now (some plain) text (hear text plain none s)
-    { next with talk := s.talk, question := s.question, unread := s.unread, latest := s.latest }
+    { next with talk := s.talk, question := s.question, unread := s.unread, latest := s.latest, hints := s.hints }
 
 /-- A button leaves nothing to read. -/
 def onPressed (a : Agent) (now : Time) (yes : Bool) (turn : Nat) (s : State) : State :=
@@ -1062,6 +1063,7 @@ def onLost (a : Agent) (call : Nat) (declined : Bool) (s : State) : State :=
       let s : State :=
         { s with
           lost := if declined then s.lost else s.lost + 1
+          hints := if final then [] else s.hints
           hidden := if !final then s.hidden else
             s.hidden ++ (s.talk.filter fun x => x.who == .person && s.latest ≤ x.id).map fun x => x.id }
       if (!final && s.lost < 2) || s.person then { s with news := true }
@@ -1144,11 +1146,6 @@ def overdue (a : Agent) (now : Time) (s : State) : State :=
 def coming (a : Agent) (s : State) : Bool :=
   pending a s || s.runs.any fun r => !r.late && r.about a
 
-/-- Not the same words each time that they have to wait. -/
-def nextFiller (a : Agent) (s : State) : String :=
-  let turns := (s.talk.filter fun t => t.who == .person).length
-  ((a.fillers.drop ((turns - 1 + s.fillers) % a.fillers.length)).head?).getD ""
-
 /-- It is time to break the silence. That is no answer, so one is still owed. -/
 def filler (a : Agent) (s : State) : State :=
   let s := { s with owed := none }
@@ -1158,7 +1155,8 @@ def filler (a : Agent) (s : State) : State :=
   let next := match untold with
     | some r => tellWait a r s
     | none =>
-      { utter { text := nextFiller a s } s with fillers := s.fillers + 1 }
+      let text := ((a.fillers.drop (s.filled % a.fillers.length)).head?).getD ""
+      { utter { text := text } s with fillers := s.fillers + 1, filled := s.filled + 1 }
   { next with unanswered := s.unanswered }
 
 /-- Nobody has said anything for a while: the model checks in, or says goodbye. -/

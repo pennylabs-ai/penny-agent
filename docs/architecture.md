@@ -79,7 +79,9 @@ with that choice.
 
 People also choose before there is anything to choose from: "an e-bike, on Saturday". The bikes are only looked up once
 the day is known, so the engine keeps those words. As soon as the list is there, it reminds the model of them, and nobody
-is asked twice.
+is asked twice. If they have said something else in the meantime, they may have taken it back. The model is then told to
+look for itself whether anything that they have said so far still fits. Once something has been done with a choice, or
+something else that it needs has changed, only their last words count: older ones may have been about what is done.
 
 Finished acts are different. What is done stays done when something is forgotten, when your application supplies another
 value, or when a lookup finds something else: a balance changes because it was paid. It no longer counts for a want when

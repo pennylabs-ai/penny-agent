@@ -465,7 +465,8 @@ it is. -/
 theorem guess_changes (text plain : String) (s : State) :
     Changes a e 0 s
       { think a now (some plain) text (hear text plain none s) with
-        talk := s.talk, question := s.question, unread := s.unread, latest := s.latest } := by
+        talk := s.talk, question := s.question, unread := s.unread, latest := s.latest
+        hints := s.hints } := by
   refine think_from (now := now) (w := hear text plain none s) (some plain) text rfl rfl rfl rfl rfl
     (Nat.le_succ _) ?_ ?_ {}
   · intro q here

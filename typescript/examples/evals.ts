@@ -71,7 +71,7 @@ for (const wanted of positionals.length > 0 ? positionals : names) {
   }
   console.log(`  ${waits(trials)}`);
   if (values.record) {
-    const top = `# Recorded with ${modelName}\n\nReal conversations, word for word: \`npm run evals -- ${name.slice(0, 2)} --record\`. A model played the person. Here people heard the ${waits(trials)}.`;
+    const top = `# Recorded with ${modelName}\n\nReal conversations, word for word: \`npm run evals -- ${name.slice(0, 2)}${values.voice ? " --voice" : ""} --record\`. A model played the person. Here people heard the ${waits(trials)}.`;
     await writeFile(new URL(`${name}/recorded.md`, import.meta.url), `${[top, ...recorded].join("\n\n")}\n`);
   }
 }

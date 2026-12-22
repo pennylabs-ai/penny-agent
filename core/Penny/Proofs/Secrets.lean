@@ -206,6 +206,23 @@ theorem wornLine_wear (s : State) (f : Fact) : wornLine a f (s.wear d) = wornLin
     funext q; dsimp only [Function.comp, Question.wear]; rw [lasting_wear, current_wear]
   rw [this]
 
+theorem lapsed_wear (known : List Known) (f : Fact) :
+    f.lapsed (known.map (Known.wear d)) = f.lapsed known := by
+  unfold Fact.lapsed
+  rw [List.find?_map, show ((fun k : Known => k.fact == f.name) ∘ Known.wear d)
+    = fun k => k.fact == f.name from rfl]
+  cases known.find? fun k => k.fact == f.name with
+  | none => rfl
+  | some k =>
+    simp only [Option.map_some, Known.wear]
+    rw [List.filter_map]
+    exact congrArg not (current_wear d _ _)
+
+theorem recalls_wear (s : State) (name : String) : recalls a (s.wear d) name = recalls a s name := by
+  unfold recalls State.wear
+  dsimp only
+  simp only [lapsed_wear, List.any_map, Function.comp_def, Deed.wear, Known.wear]
+
 /-- Whatever does not look at the values in a turn is the same for both. -/
 theorem talk_wear (s : State) (p : Turn → Bool) (blind : ∀ t : Turn, p (t.wear d) = p t) :
     (s.wear d).talk.any p = s.talk.any p := by
@@ -398,7 +415,7 @@ theorem secrets_kept (s : State) : brief a (s.wear d) = brief a s := by
       refine filterMap_same fun f mem => ?_
       rw [show (s.wear d).known = s.known.map (Known.wear d) from rfl, ready_wear d _ mem]
     have wants : wantLines a (s.wear d) = wantLines a s := by
-      unfold wantLines; simp only [plan_wear]; rfl
+      unfold wantLines Todo.describe; simp only [plan_wear, recalls_wear]; rfl
     have shelved : shelvedLines a (s.wear d) = shelvedLines a s := by
       unfold shelvedLines; simp only [refusedLine_wear, wornLine_wear]
     have closing : closingLines a (s.wear d) = closingLines a s := by
@@ -711,6 +728,12 @@ theorem depth_lock : (a.lock known).depth = a.depth := by simp [Agent.depth, Age
 theorem covers_lock (fact : String) (way : Way) : (a.lock known).covers fact way = a.covers fact way := by
   unfold Agent.covers; simp only [depth_lock, leads_lock]
 
+theorem recalls_lock (s : State) (name : String) : recalls (a.lock known) s name = recalls a s name := by
+  unfold recalls
+  rw [asked_lock _ fun f => lock_same (fun f => f.lasts.isNone && !f.lapsed s.known)
+    (by intro f _ how; simp [Fact.lapsed, Fact.picksFrom, how]) f]
+  simp only [depth_lock, leads_lock]
+
 theorem sorted_lock (s : State) (f : Fact) (group : List Way) :
     sorted (a.lock known) (f.lock known) s group = sorted a f s group := by
   unfold sorted Fact.telling
@@ -837,7 +860,7 @@ theorem locks_hold (s : State) : brief (a.lock s.known) s = brief a s := by
       funext d; unfold deedLine; rw [isSecret_lock, aboutOf_lock]
     have wants : wantLines (a.lock s.known) s = wantLines a s := by
       unfold wantLines Todo.describe
-      simp only [plan_lock, aboutOf_lock, isConfirm_lock, isOpen_lock, isPick_lock]
+      simp only [plan_lock, aboutOf_lock, isConfirm_lock, isOpen_lock, isPick_lock, recalls_lock]
     have shelved : shelvedLines (a.lock s.known) s = shelvedLines a s := by
       unfold shelvedLines
       rw [show (a.lock s.known).facts = a.facts.map (Fact.lock s.known) from rfl, List.filterMap_map]
