@@ -4,7 +4,7 @@ import type { Chunk, Model, Request } from "./model.ts";
 /** What a scripted model does when it is asked: say something, note something, or both. */
 export interface Line {
   readonly say?: string;
-  /** What the model hands in with its one tool. `noteTool(agent).schema` tells what it can hold. */
+  /** What the model notes, as the prompt describes it: `facts`, `want`, `asked` and so on. */
   readonly note?: unknown;
   /** Milliseconds until the first word. */
   readonly after?: number;

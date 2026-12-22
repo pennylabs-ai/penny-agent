@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { bookings, host } from "../examples/table.ts";
 import {
   act, agent, ask, atLeast, atMost, choices, type Condition, Conversation, either, type Fact, given, infer, know, lookup,
-  no, noteTool, number, type Output, pick, say, ScriptedModel, systemClock, Voice,
+  no, number, type Output, pick, type Request, say, ScriptedModel, systemClock, Voice,
 } from "../src/index.ts";
 import { notesOf } from "../src/conversation.ts";
 import { upTo } from "../src/text.ts";
@@ -465,8 +465,6 @@ test("what only the application can supply is asked for in the right way, and pi
   const signedIn = given<string>("that they have signed in on the website", { secret: true });
   const balance = lookup("the balance", { needs: { signedIn }, do: () => "12 dollars" });
   const a = agent({ role: "x", can: { balance } });
-  const properties = noteTool(a).schema["properties"] as Record<string, { items: { enum: string[] } }>;
-  assert.deepEqual(properties["asked"]!.items.enum, ["signedIn"]);
   const stage = new Stage(a, {
     script: [
       { note: { want: "balance" } },
@@ -548,3 +546,86 @@ test("a yes that was typed before the question was on the screen is no answer to
 const when = given<Date>("when it began");
 lookup("x", { needs: { when }, do: ({ when }) => when.toUpperCase() }); // A `Date` arrives as the string that JSON makes of it.
 lookup("y", { do: () => no("there is none") });
+
+test("a reply that breaks off is finished before the question that was waiting behind it", async () => {
+  const clock = new FakeClock();
+  const spoken: string[] = [];
+  const time = ask("the time");
+  const book = act("book", { needs: { time }, confirm: "A table at {time}. Shall I book it?", do: () => {} });
+  const voice = new Voice({ speak: async (text) => {
+    const heard = text.includes("costs") && !spoken.some((s) => s.startsWith("It costs")) ? text.slice(0, 20) : text;
+    spoken.push(heard.trim());
+    await clock.sleep(heard.length * 50);
+    return heard;
+  } });
+  let calls = 0;
+  const model = {
+    async *reply({ prompt }: Request) {
+      await clock.sleep(300);
+      if (++calls === 1) {
+        yield { kind: "text" as const, text: "Parking is behind the house. It costs twelve dollars an hour. " };
+        yield { kind: "spoken" as const };
+        await clock.sleep(300);
+        yield { kind: "note" as const, input: { want: "book", facts: [{ fact: "time", value: "6 PM", quote: "six" }] } };
+      } else if (/interrupted/.test(prompt.messages.at(-1)?.text ?? "")) yield { kind: "text" as const, text: "It costs twelve dollars an hour." };
+    },
+    read: async () => "other" as const,
+  };
+  const talk = voice.attach(new Conversation(agent({ role: "x", can: { book }, pace: { quiet: 0 } }), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("A table at six. And what is parking?");
+  await clock.pass(60_000);
+  assert.deepEqual(spoken, ["Parking is behind the house.", "It costs twelve doll", "It costs twelve dollars an hour.", "A table at 6 PM. Shall I book it?"]);
+});
+
+test("what makes no sound may be left out by a mouth: flags, keycaps, skin tones and invisible characters", async () => {
+  for (const [text, heard] of [
+    ["Benvenuti! 🇮🇹", "Benvenuti!"],
+    ["Press 1️⃣ now.", "Press 1 now."],
+    ["Hi 👍🏽!", "Hi!"],
+    ["We\u200B are open.", "We are open."],
+    ["Dampf\u00ADschiff.", "Dampfschiff."],
+    ["Tea ☕️ or 🏴󠁧󠁢󠁥󠁮󠁧󠁿.", "Tea or."],
+    ["I ♥ it.", "I it."],
+    ["क्षेत्र में स्थित है।", "क्षेत्रमेंस्थितहै।"],
+    ["عندنا طاولة.", "عندناطاولة."],
+  ] as const) assert.equal(upTo(text, heard), text);
+  // But a digit has a sound, whatever its frame looks like.
+  assert.equal(upTo("Step 1️⃣ is done.", "Step is done."), "Step");
+  assert.equal(upTo("The code is 1️⃣2️⃣.", "The code is 1."), "The code is 1️⃣");
+});
+
+test("only what was heard of a reply is on record, even if something was said in the middle of it", async () => {
+  // The reply stalls, "One moment." is said, the reply goes on, and then they interrupt.
+  const clock = new FakeClock();
+  const voice = new Voice({ speak: (text, signal) => new Promise((done) => {
+    const began = clock.now();
+    const cancel = clock.at(began + text.length * 50, () => done(text));
+    signal.addEventListener("abort", () => { cancel(); done(text.slice(0, Math.floor((clock.now() - began) / 50))); });
+  }) });
+  const prompts: Request["prompt"][] = [];
+  const model = {
+    async *reply({ prompt }: Request) {
+      prompts.push(prompt);
+      if (prompts.length > 1) return;
+      yield { kind: "text" as const, text: "Let me explain. " };
+      yield { kind: "text" as const, text: "First" };
+      await clock.sleep(7000);
+      yield { kind: "text" as const, text: " of all, there is a fee of forty dollars for that. Second, it takes a week. " };
+      yield { kind: "spoken" as const };
+    },
+    read: async () => "other" as const,
+  };
+  const talk = voice.attach(new Conversation(agent({ role: "x" }), { model, output: voice, clock }));
+  talk.begin();
+  talk.said("How does it work?");
+  await clock.pass(8300);
+  talk.speaking();
+  await clock.pass(200);
+  talk.said("Sorry?");
+  await clock.pass(100);
+  const said = prompts.at(-1)!.messages.map((m) => m.text).join("\n");
+  assert.match(said, /One moment\./);
+  assert.match(said, /Let me explain\. .*interrupted/s);
+  assert.doesNotMatch(said, /forty|week/);
+});

@@ -22,7 +22,7 @@ open Penny Conformance
 open Lean (Json)
 
 deriving instance Wire for Item, Value, Trust, Test, Need, Piece, Work, How, Fact, Pace, Agent
-deriving instance Wire for Input, Known, Run, Failure, Deed, Speaker, Hearing, Turn, Question, Note,
+deriving instance Wire for Input, Known, Run, Failure, Deed, Aside, Speaker, Hearing, Turn, Question, Note,
   Reading, Exchange, Suppose, Notes, Thought, Message, Prompt, Effect, State, Outcome, Event
 deriving instance Inhabited for Trust, Reading
 

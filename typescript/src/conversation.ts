@@ -1,6 +1,6 @@
 import * as core from "./core.ts";
 import { type Agent, chatPace, isChoices, isNo, valueOf, valuesOf } from "./define.ts";
-import { type Model, noteTool } from "./model.ts";
+import type { Model } from "./model.ts";
 import { oneLine, plain, Sentences } from "./text.ts";
 
 /**
@@ -91,7 +91,6 @@ export class Conversation {
   readonly #agent: Agent;
   readonly #options: ConversationOptions;
   readonly #clock: Clock;
-  readonly #tool;
   /** The facts whose values are said aloud. */
   readonly #aloud: ReadonlySet<string>;
   readonly #thoughts = new Map<number, AbortController>();
@@ -111,9 +110,10 @@ export class Conversation {
     this.#agent = agent;
     this.#options = options;
     this.#clock = options.clock ?? systemClock;
-    this.#tool = noteTool(agent);
     this.#aloud = new Set(agent.spec.facts.flatMap(({ how }) => linesOf(how)).flatMap((p) => (p.kind === "value" ? p.facts : [])));
     this.spec = { ...agent.spec, pace: { ...chatPace, ...options.output.pace, ...agent.pace } };
+    const problems = core.agentProblems(this.spec);
+    if (problems.length > 0) throw new Error(`penny: this output cannot be used:\n- ${problems.join("\n- ")}`);
     if (agent.spec.human && !options.output.handoff) {
       throw new Error("penny: this agent can hand over to a person, so the output needs a `handoff`");
     }
@@ -343,7 +343,7 @@ export class Conversation {
     };
     try {
       const sentences = new Sentences();
-      for await (const chunk of model.reply({ prompt, tool: this.#tool }, signal)) {
+      for await (const chunk of model.reply({ prompt }, signal)) {
         if (signal.aborted) return;
         if (chunk.kind === "text") {
           say(sentences.push(chunk.text));
@@ -451,6 +451,7 @@ export function notesOf(agent: Agent, input: unknown): core.Notes {
       faults.push(`"${written}" does not work for ${fact}${made.kind.hint === "" ? "" : `; write ${made.kind.hint}`}.`);
       return [];
     });
+  if (!isRecord(input)) faults.push("The note was not a JSON object.");
   const record = isRecord(input) ? input : {};
   return {
     facts: factsOf(record["facts"]),

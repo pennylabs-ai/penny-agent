@@ -4,10 +4,13 @@ import Penny.Proofs.Evidence
 # The model cannot be made to tell what it was never told
 
 These theorems are about how words are made, at any moment of any conversation. The prompt is made
-from the notebook, and a value gets into the notebook's other parts in two ways only: in the results
-of what-ifs, and in the lines that the engine says. In none of the three does it make a difference
-what a secret value is. And the prompt is the same, letter for letter, if every reference text whose
-needs are not met is empty.
+from what the engine remembers, and it is the same whatever the secret values in there are. Besides
+values the engine remembers texts, and it makes these itself in three ways: from the results of
+what-ifs, from the lines that it says, and from what it has to remark on a note of the model. No
+secret value makes a difference to the first two, and the third is made from the note and the
+configuration alone (`mistakes_kept` in `Words.lean`). What the person says, and what application code
+gives as a reason, is passed on as it is. And the prompt is the same, letter for letter, if every
+reference text whose needs are not met is empty.
 -/
 
 namespace Penny
@@ -42,13 +45,34 @@ def Deed.wear (d : Disguise a) (x : Deed) : Deed :=
 def Question.wear (d : Disguise a) (q : Question) : Question :=
   { q with inputs := q.inputs.map (Input.wear d) }
 
-/-- Everything that the engine remembers, with other secrets. What has been said stays as it is. -/
+def Turn.wear (d : Disguise a) (t : Turn) : Turn :=
+  { t with inputs := t.inputs.map (Input.wear d) }
+
+def Aside.wear (d : Disguise a) (x : Aside) : Aside :=
+  { x with inputs := x.inputs.map (Input.wear d) }
+
+def Note.wear (d : Disguise a) (n : Note) : Note := { n with value := d.swap n.fact n.value }
+
+def Notes.wear (d : Disguise a) (n : Notes) : Notes :=
+  { n with
+    facts := n.facts.map (Note.wear d)
+    suppose := n.suppose.map fun x => { x with given := x.given.map (Note.wear d) } }
+
+def Thought.wear (d : Disguise a) (t : Thought) : Thought :=
+  { t with question := t.question.map (Question.wear d), notes := t.notes.map (Notes.wear d) }
+
+/-- Everything that the engine remembers, with other secrets, wherever there is a value. The texts
+stay as they are. -/
 def State.wear (d : Disguise a) (s : State) : State :=
   { s with
     known := s.known.map (Known.wear d)
     runs := s.runs.map (Run.wear d)
     failures := s.failures.map (Failure.wear d)
     deeds := s.deeds.map (Deed.wear d)
+    asides := s.asides.map (Aside.wear d)
+    talk := s.talk.map (Turn.wear d)
+    receipts := s.receipts.map (Turn.wear d)
+    thought := s.thought.map (Thought.wear d)
     question := s.question.map (Question.wear d)
     asked := s.asked.map (Question.wear d)
     declined := s.declined.map (Question.wear d) }
@@ -176,14 +200,25 @@ theorem wornLine_wear (s : State) (f : Fact) : wornLine f (s.wear d) = wornLine 
     funext q; dsimp only [Function.comp, Question.wear]; rw [current_wear]
   rw [this]
 
+/-- Whatever does not look at the values in a turn is the same for both. -/
+theorem talk_wear (s : State) (p : Turn → Bool) (blind : ∀ t : Turn, p (t.wear d) = p t) :
+    (s.wear d).talk.any p = s.talk.any p := by
+  unfold State.wear; dsimp only; rw [List.any_map]; exact any_same fun t _ => blind t
+
+theorem told_wear (s : State) (x : Aside) : (x.wear d).told (s.wear d) = x.told s := by
+  unfold Aside.told Aside.wear
+  dsimp only
+  cases x.turn with
+  | none => rfl
+  | some id => simp only [Option.map_some]; rw [talk_wear d s _ fun _ => rfl]
+
 theorem todoLine_wear (s : State) (f : Fact) : todoLine f (s.wear d) = todoLine f s := by
   unfold todoLine
-  rw [refusedLine_wear, wornLine_wear]
+  rw [refusedLine_wear, wornLine_wear, talk_wear d s _ fun _ => rfl]
   have : ((s.wear d).question.map fun q => q.fact == f.name)
       = s.question.map fun q => q.fact == f.name := by
     unfold State.wear; dsimp only; rw [Option.map_map]; rfl
   rw [this]
-  rfl
 
 theorem running_wear (s : State) (f : Fact) : running f (s.wear d) = running f s := by
   unfold running State.wear
@@ -351,14 +386,34 @@ theorem secrets_kept (s : State) : brief a (s.wear d) = brief a s := by
     have closing : closingLines a (s.wear d) = closingLines a s := by
       unfold closingLines; simp only [missing_wear, plan_wear]; rfl
     have question : questionLines a (s.wear d) = questionLines a s := by
-      unfold questionLines State.wear
+      unfold questionLines
+      rw [show (s.wear d).question = s.question.map (Question.wear d) from rfl]
+      cases s.question with
+      | none => rfl
+      | some q =>
+        simp only [Option.map_some]
+        have : (q.wear d).replied (s.wear d) = q.replied s := talk_wear d s _ fun _ => rfl
+        rw [this]
+        rfl
+    have turns : turnLines (s.wear d) = turnLines s := by
+      unfold turnLines State.wear
       dsimp only
-      cases s.question <;> rfl
+      rw [List.getLast?_map]
+      cases s.talk.getLast? <;> rfl
+    have asides : (((s.wear d).asides.filter fun x => !x.told (s.wear d)).map fun x => x.text)
+        = (s.asides.filter fun x => !x.told s).map fun x => x.text := by
+      have : ((fun x : Aside => !x.told (s.wear d)) ∘ Aside.wear d) = fun x => !x.told s := by
+        funext x; dsimp only [Function.comp]; rw [told_wear]
+      rw [show (s.wear d).asides = s.asides.map (Aside.wear d) from rfl, List.filter_map, this,
+        List.map_map]
+      rfl
     unfold situation
-    rw [knownLines_wear, opened, deeds_wear, wants, shelved, closing, question]
+    rw [knownLines_wear, opened, deeds_wear, wants, shelved, closing, question, turns, asides]
     rfl
   unfold brief
   rw [situations]
+  congr 1
+  rw [show (s.wear d).talk = s.talk.map (Turn.wear d) from rfl, List.map_map]
   rfl
 
 /-- **What-ifs keep them too.** The result of one is the same whatever the secret values are that it
@@ -648,8 +703,10 @@ theorem system_lock : (a.lock known).system = a.system := by
       rcases lock_cases (known := known) f with same | ⟨same, ⟨text, how⟩, _⟩
       · rw [same]
       · rw [same]; simp [how]
+  have noting : (a.lock known).noting = a.noting := by
+    unfold Agent.noting; rw [notable, lookups]; rfl
   unfold Agent.system
-  rw [common, menu, notable, lookups]
+  rw [common, menu, notable, lookups, noting]
   rfl
 
 /-- **What is locked stays locked.** What the model is shown is the same whatever is written in the

@@ -90,6 +90,8 @@ structure Turn where
   /-- The person's words in lower case and without punctuation, so that quotes can be found. -/
   plain : String := ""
   hearing : Hearing := .heard
+  /-- These are the model's own words. -/
+  own : Bool := false
   /-- The fact whose exact words these are. -/
   line : Option String := none
   inputs : List Input := []
@@ -108,10 +110,10 @@ def Turn.answers (t : Turn) (turn : Nat) : Bool :=
 
 /-- These are the model's own words, from this call. -/
 def Turn.isOf (t : Turn) (call : Nat) : Bool :=
-  t.id == call && t.who == .agent && t.line.isNone
+  t.id == call && t.own
 
-/-- A line that asks for a yes, together with the values in it. It is open only while it is the last
-thing we said, because a later "yes" may be meant for something else. -/
+/-- A line that asks for a yes, together with the values in it. New words answer it only while it is
+the last thing we said, because a later "yes" may be meant for something else. -/
 structure Question where
   /-- The turn in which it was put. -/
   turn : Nat
@@ -194,8 +196,8 @@ structure Thought where
   asked : List String := []
   /-- What it was told they want. Noting that again is not a new wish. -/
   wants : List String := []
-  /-- How many what-if results it was given. -/
-  asides : Nat := 0
+  /-- The what-if results that it was given. -/
+  asides : List String := []
   /-- It was shown something that they have to hear before we may ask for a yes. -/
   due : Bool := false
   /-- It has handed in its notes. Anything it says after that is ignored. -/
@@ -248,6 +250,16 @@ inductive Effect
   | leave
 deriving Repr, DecidableEq
 
+/-- What a what-if lookup came to. -/
+structure Aside where
+  fact : String
+  inputs : List Input
+  /-- For the model. -/
+  text : String
+  /-- The turn in which the model has told them, though they may not have heard it yet. -/
+  turn : Option Nat := none
+deriving Repr, DecidableEq
+
 structure State where
   /-- The notebook. Read it with `look`. -/
   known : List Known := []
@@ -257,8 +269,8 @@ structure State where
   runs : List Run := []
   failures : List Failure := []
   deeds : List Deed := []
-  /-- Results of what-if lookups, as text for the model. -/
-  asides : List String := []
+  /-- Results of what-if lookups. -/
+  asides : List Aside := []
   /-- Everything said, oldest first. -/
   talk : List Turn := []
   /-- News of finished work that the person has yet to be told. -/
@@ -281,8 +293,11 @@ structure State where
   due : Bool := false
   /-- What the model got wrong, for it to correct. -/
   refused : List String := []
-  /-- Extra model calls since the person last spoke. -/
+  /-- Extra model calls since the person last spoke, to put something right. -/
   extra : Nat := 0
+  /-- All model calls since then. Each may lead to work, and that to the next call, so there has to be
+  an end to it. -/
+  calls : Nat := 0
   /-- Model calls that failed in a row. -/
   lost : Nat := 0
   /-- The person is talking right now. -/
@@ -312,6 +327,10 @@ deriving Repr, DecidableEq
 /-- They have said something since it was put. Whether that was a yes is for a model to read. -/
 def Question.replied (q : Question) (s : State) : Bool :=
   s.talk.any fun t => t.answers q.turn
+
+/-- They have heard it, or the model saw no need to tell them. -/
+def Aside.told (x : Aside) (s : State) : Bool :=
+  (x.turn.map fun id => !s.talk.any fun t => t.id == id && t.hearing == .saying).getD false
 
 /-! ## The notebook -/
 
@@ -459,7 +478,7 @@ end Text
 /-- The person has used these words, in this order, since turn `first`, even if they paused in
 between. This is how the model proves what it notes down. -/
 def quoted (talk : List Turn) (first : Nat) (quote : String) : Bool :=
-  let theirs := talk.filter fun t => t.who == .person && first ≤ t.id
+  let theirs := talk.filter fun t => t.who == .person && first ≤ t.id && !t.plain.isEmpty
   !quote.isEmpty
     && Text.has (" " ++ " ".intercalate (theirs.map fun t => t.plain) ++ " ") (" " ++ quote ++ " ")
 

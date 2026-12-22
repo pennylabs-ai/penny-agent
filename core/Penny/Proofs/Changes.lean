@@ -52,43 +52,53 @@ def Event.ends : Event → Bool
   | .said _ _ _ | .pressed _ _ => true
   | _ => false
 
+/-- This is what the note says about `fact`. If that is picked from a list, then the note only names
+the choice, and the rest of the value comes from the list. -/
+def Means (a : Agent) (fact : String) (value : Value) (n : Note) : Prop :=
+  n.fact = fact ∧ value.text = n.value.text ∧ (value = { n.value with items := [] }
+    ∨ ∃ f ∈ a.facts, f.name = fact ∧ ∃ list, f.how = .pick list)
+
 /-- The model has handed in a note with this value. If it counts as heard, then the note comes with
 words that the person has used. -/
-def Noting (s : State) (fact : String) (value : Value) (trust : Trust) : Prop :=
-  ∃ t notes n, s.thought = some t ∧ t.notes = some notes ∧ n ∈ notes.all ∧ n.fact = fact
-    ∧ value.text = n.value.text
+def Noting (a : Agent) (s : State) (fact : String) (value : Value) (trust : Trust) : Prop :=
+  ∃ t notes n, s.thought = some t ∧ t.notes = some notes ∧ n ∈ notes.all ∧ Means a fact value n
     ∧ (trust = .heard → ∃ first, quoted s.talk first n.quote = true)
 
 /-- The ways in which the engine learns something, other than by a yes. -/
 inductive Origin (a : Agent) (e : Event) (s : State) (k : Known) : Prop
-  /-- The model noted it, and never as more than what the person said. If it was picked, then it is
-  one of the choices. -/
+  /-- The model noted it, and never as more than what the person said. What it needs was there. If it
+  was picked, then it is one of the choices. -/
   | noted (f : Fact) (mem : f ∈ a.facts) (name : k.fact = f.name) (opens : f.open = true)
-      (trust : k.trust ≠ .verified) (noting : Noting s k.fact k.value k.trust)
+      (trust : k.trust ≠ .verified) (noting : Noting a s k.fact k.value k.trust)
+      (met : f.metBy k.inputs = true) (soft : k.firm = false)
       (offered : ∀ list, f.how = .pick list → ∃ x ∈ s.known, x.fact = list
         ∧ ∃ item ∈ x.value.items, k.value = item.value)
-  /-- Application code reported it. -/
+  /-- Application code reported it. What was looked up is good for as long as all that the code was
+  handed is. What was done stays done. -/
   | found (r : Run) (mem : r ∈ s.runs) (name : k.fact = r.fact) (first : s.out = [])
       (event : e = .ran r.id (.ok k.value)) (real : r.aside = false)
       (f : Fact) (how : a.find k.fact = some f) (work : f.work.isSome = true)
-      (trust : k.trust = .verified)
+      (trust : k.trust = .verified) (firm : k.firm = f.acts)
+      (inputs : f.acts = false → k.inputs = r.inputs)
   /-- They have heard all of a line that wants no yes. -/
   | told (t : Turn) (mem : t ∈ s.talk) (saying : t.hearing = .saying)
       (line : t.line = some k.fact) (first : s.out = []) (event : e = .heard t.id)
       (f : Fact) (words : Line) (found : a.find k.fact = some f) (how : f.how = .say words)
-      (inputs : k.inputs = t.inputs) (trust : k.trust = .verified)
+      (inputs : k.inputs = t.inputs) (trust : k.trust = .verified) (soft : k.firm = false)
   /-- The application supplied it. -/
   | given (f : Fact) (found : a.find k.fact = some f) (how : f.how = .given)
-      (event : e = .told k.fact (some k.value)) (trust : k.trust = .verified)
+      (event : e = .told k.fact (some k.value)) (trust : k.trust = .verified) (soft : k.firm = false)
 
 /-- An entry that was only supposed, for a what-if. It is no better than one that was noted: it does
 not pass for verified, and if it was picked, then it is one of the choices. -/
 structure Supposed (a : Agent) (s : State) (k : Known) : Prop where
   low : k.trust ≠ .verified
-  noting : Noting s k.fact k.value k.trust
+  noting : Noting a s k.fact k.value k.trust
   plain : k.value.items = []
-  offered : ∃ f ∈ a.facts, k.fact = f.name ∧ f.open = true ∧ ∀ list, f.how = .pick list →
-    ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, k.value = item.value
+  soft : k.firm = false
+  offered : ∃ f ∈ a.facts, k.fact = f.name ∧ f.open = true ∧ f.metBy k.inputs = true
+    ∧ ∀ list, f.how = .pick list →
+      ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, k.value = item.value
 
 /-- Words of the person are never on their way: they stay what they were, and are only added when
 the person has said them. -/
@@ -123,13 +133,13 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
       (old : ∀ t ∈ ts, t.hearing = .saying → t.line = none ∨ t ∈ s.talk)
       (theirs : ∀ t ∈ ts, t.who = .person → Heard e s t) :
       Change a e 0 s { s with talk := ts }
-  /-- Application code is started, with values that meet all its needs. Each of them is known, or
-  supposed for a what-if. If the code changes something, then these are all values that we know,
-  a yes among them is used up, and no earlier start of it is still open. -/
-  | launch (s : State) (f : Fact) (r : Run) (known : List Known) (found : a.find f.name = some f)
+  /-- Application code is started, with values that meet all its needs. They are read from a notebook
+  in which everything is known, or supposed for a what-if. If the code changes something, then these
+  are all values that we know, a yes among them is used up, and no earlier start of it is still open. -/
+  | launch (s : State) (f : Fact) (r : Run) (known read : List Known) (found : a.find f.name = some f)
       (id : r.id = s.nextId) (name : r.fact = f.name) (new : r.late = false) (met : f.metBy r.inputs = true)
-      (real : ∀ i ∈ r.inputs, ∃ k, (k ∈ s.known ∨ Supposed a s k)
-        ∧ k.fact = i.fact ∧ k.value = i.value ∧ k.trust = i.trust)
+      (own : ∀ k ∈ read, k ∈ s.known ∨ Supposed a s k)
+      (real : ∀ i ∈ r.inputs, ∃ k, look read i.fact = some k ∧ k.value = i.value ∧ k.trust = i.trust)
       (acts : f.acts = true →
         r.aside = false ∧ r.inputs = agreed a s.known (f.gather s.known)
         ∧ known = forget s.known ((r.inputs.filter fun i => a.isConfirm i.fact).map fun i => i.fact)
@@ -172,6 +182,9 @@ inductive Change (a : Agent) (e : Event) : Nat → State → State → Prop
             ∨ (t.guess.isSome = true ∧ part = t.draft)) :
       Change a e 0 s { s with thought := some t, out := s.out ++ [.think t.id prompt x] }
   | unthink (s : State) : Change a e 0 s { s with thought := none }
+  /-- A reply that was being read when the model was cut off still belongs to its question. -/
+  | reopen (s : State) (t : Thought) (q : Question) (thought : s.thought = some t)
+      (question : t.question = some q) : Change a e 0 s { s with question := some q }
   /-- A guess is only taken for what they said once they have said just that. -/
   | mind (s : State) (t u : Thought) (thought : s.thought = some t) (id : u.id = t.id)
       (question : u.question = t.question ∨ u.question = none)

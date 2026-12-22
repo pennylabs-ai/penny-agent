@@ -32,7 +32,7 @@ const LOCKED = "only for those who may read this";
 /** An agent that uses every kind of rule there is. */
 const vault = (): Agent => {
   const phone = ask("their phone number", { lasts: 40_000 });
-  const pin = ask("their PIN", { secret: true });
+  const pin = ask("their PIN", { secret: true, lasts: 60_000 });
   const customer = lookup("the customer", { needs: { phone, pin }, secret: true, tries: 3, wait: "Let me look you up.", do: () => 0 });
   const visits = lookup("their visits", { needs: { customer }, refresh: 30_000, do: () => choices(["A", "B"], String) });
   const visit = pick("the visit", { visits });
@@ -46,7 +46,8 @@ const vault = (): Agent => {
     confirm: "Pay {amount}?", button: true, do: () => 0, done: "Paid {amount}.",
   });
   const articles = lookup("articles", { needs: { topic }, do: () => 0 });
-  const contract = know("the contract", LOCKED, { needs: { customer, notice } });
+  const code = ask("the code on their card", { secret: true, needs: { customer } });
+  const contract = know("the contract", LOCKED, { needs: { customer, notice, code } });
   const log = act("log the call", { needs: { topic }, confirm: false, do: () => 0, changes: [] });
   return agent({ role: "x", opening: "Hello.", human: true, can: { cancel, pay, articles, contract }, always: { notice, log } });
 };
@@ -198,7 +199,10 @@ class World {
   rest(event: core.Event): void {
     const { s } = this;
     const last = s.talk.findLast((t) => t.who === "agent");
-    if (s.question && s.question.turn !== last?.id) this.fail("a question is open although something else was said since");
+    const { question } = s;
+    if (question && question.turn !== last?.id && !s.talk.some((t) => core.turnAnswers(t, question.turn) && t.id < last!.id)) {
+      this.fail("a question is open although something else was said since, and they had not replied");
+    }
     if (s.over || s.person || core.audible(s)) return;
     const wakes = s.out.some((o) => o.kind === "wake");
     if (!wakes && this.a.pace.quiet > 0) this.fail("it is silent, and nothing will wake it");

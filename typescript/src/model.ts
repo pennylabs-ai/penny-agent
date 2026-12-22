@@ -1,5 +1,4 @@
-import type * as core from "./core.ts";
-import type { Agent } from "./define.ts";
+import * as core from "./core.ts";
 
 /** What a model produces: words to say, and at most one note. */
 export type Chunk =
@@ -11,15 +10,12 @@ export type Chunk =
 
 export interface Request {
   readonly prompt: core.Prompt;
-  /** The one tool the model has. */
-  readonly tool: { readonly name: string; readonly description: string; readonly schema: Schema };
 }
-
-export type Schema = { readonly [key: string]: unknown };
 
 /** Anything that can hold a conversation. Two methods, so that any provider can be plugged in. */
 export interface Model {
-  /** Streams a reply: words first, then `spoken`, then the note if there is one. */
+  /** Streams a reply: words first, then `spoken`, then the note if there is one. The prompt asks for
+   * plain text, which `chunksOf` takes apart. */
   reply(request: Request, signal: AbortSignal): AsyncIterable<Chunk>;
   /** Reads whether a reply is a yes to exactly the question. It sees nothing else, and it runs at
    * the same time as `reply`, so a small and fast model is a good choice. */
@@ -46,56 +42,43 @@ export const readingOf = (answer: string): core.Reading => {
   return word === "yes" || word === "no" ? word : "other";
 };
 
-/** The schema of the note, with the names that this agent uses. */
-export function noteTool({ spec }: Agent): Request["tool"] {
-  const noted = spec.facts.filter((f) => ["ask", "infer", "pick"].includes(f.how.kind)).map((f) => f.name);
-  // What the application supplies cannot be noted, but they can be asked to do what it takes.
-  const wanted = spec.facts.filter((f) => f.how.kind === "given" && f.name !== "today").map((f) => f.name);
-  const lookups = spec.facts.filter((f) => f.how.kind === "run" && !f.how.work.act && !f.secret).map((f) => f.name);
-  const flag = (description: string): Schema => ({ type: "boolean", description });
-  const facts = (description: string): Schema => ({
-    type: "array",
-    description,
-    items: {
-      type: "object",
-      properties: {
-        fact: { type: "string", enum: noted },
-        value: { type: "string" },
-        quote: { type: "string", description: "Their own words for it, copied exactly. Leave empty if you worked it out yourself." },
-      },
-      required: ["fact", "value", "quote"],
-      additionalProperties: false,
-    },
-  });
-  const properties: Record<string, Schema> = {};
-  if (noted.length > 0) {
-    properties["facts"] = facts("What they told you, picked or corrected in their last message.");
+/**
+ * Cuts the text that a language model writes into words to say and a note. The words end where the
+ * note begins, at `<note>`; whatever could still become that mark is held back. A note that is no
+ * JSON is handed on as text, so that the model can be told.
+ */
+export async function* chunksOf(stream: AsyncIterable<string>): AsyncGenerator<Chunk> {
+  let rest = "";
+  let noting = false;
+  for await (const text of stream) {
+    rest += text;
+    if (noting) continue;
+    const at = rest.indexOf(core.mark);
+    const end = at >= 0 ? at : rest.length - beginning(rest);
+    if (end > 0) yield { kind: "text", text: rest.slice(0, end) };
+    if (at >= 0) {
+      yield { kind: "spoken" };
+      noting = true;
+    }
+    rest = rest.slice(at >= 0 ? at + core.mark.length : end);
   }
-  if (noted.length + wanted.length > 0) {
-    properties["asked"] = { type: "array", items: { type: "string", enum: [...noted, ...wanted] }, description: "The facts you have just asked them for." };
+  if (noting) yield { kind: "note", input: parsed(rest) };
+  else if (rest !== "") yield { kind: "text", text: rest };
+}
+
+/** How many of the last characters may be the beginning of the mark. */
+function beginning(text: string): number {
+  for (let n = Math.min(core.mark.length - 1, text.length); n > 0; n--) {
+    if (core.mark.startsWith(text.slice(-n))) return n;
   }
-  if (spec.can.length > 0) {
-    properties["want"] = { type: "string", enum: spec.can, description: "Something they ask for that is not listed yet as what they want." };
-    properties["drop"] = { type: "string", enum: spec.can, description: "Something they no longer want." };
+  return 0;
+}
+
+/** The object in a text. Models may put it in a block of code, or close the mark behind it. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+  } catch {
+    return text;
   }
-  if (noted.length > 0 && lookups.length > 0) {
-    properties["suppose"] = {
-      type: "array",
-      description: "To compare: look something up with other values, without changing what is known.",
-      items: {
-        type: "object",
-        properties: { fact: { type: "string", enum: lookups }, given: facts("The other values.") },
-        required: ["fact", "given"],
-        additionalProperties: false,
-      },
-    };
-  }
-  properties["wait"] = flag("They asked for a moment.");
-  if (spec.human) properties["human"] = flag("They want a person, or need one.");
-  properties["bye"] = flag("They are done and you have said goodbye.");
-  return {
-    name: "note",
-    description: "Note what changed with their last message. Call it once, after you have spoken, and only if there is something to note.",
-    schema: { type: "object", properties, additionalProperties: false },
-  };
 }

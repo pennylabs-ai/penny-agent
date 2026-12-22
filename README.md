@@ -96,12 +96,14 @@ wrong or manipulated, a person who lies, replies that come late or twice.
 - **One yes, one act.** There are never more acts started on a yes than there were yeses.
 - **No blind repeats.** If an act may have happened, because it failed halfway or timed out, it is not started again.
 - **Real choices.** What was picked is one of the items your code offered.
+- **Nothing outdated.** When a value changes, everything that was made from it stops counting, and your code no longer
+  gets it.
 - **Your last word.** What your application supplies or takes back holds. Nothing that is said brings back an old value.
 - **Secrets.** At any moment the model would be shown the same if a secret value were another one, or if other words were
   written in reference text that is locked. It can learn that a secret is known, whether it met a condition, and whether
   it has changed.
-- **Turn-taking.** Once somebody starts to speak, nothing is said until they have finished or pressed a button. Not even a
-  filler.
+- **Turn-taking.** Once somebody starts to speak, the voice is told to stop, and nothing is said until they have finished
+  or pressed a button. Not even a filler.
 
 What a proof like this does not cover matters just as much. The model's free speech can still be wrong. Whether spoken
 words were a yes is a model's reading, unless you ask for a button. And the proofs are about the Lean core, not about the

@@ -4,7 +4,8 @@ import Penny.State
 # What an entry of the notebook stands on
 
 An entry counts only while everything it was built from still has the same value, and what is handed
-to application code is taken from entries that count.
+to application code is taken from entries that count. `Current` in `Evidence.lean` says what that
+means for the log.
 -/
 
 namespace Penny
@@ -26,52 +27,6 @@ theorem alive_find {fuel : Nat} {known : List Known} {fact : String} {k : Known}
 theorem look_mem {known : List Known} {fact : String} {k : Known} (h : look known fact = some k) :
     k ∈ known ∧ k.fact = fact :=
   ⟨List.mem_of_find?_eq_some (alive_find h), by simpa using List.find?_some (alive_find h)⟩
-
-/-- An entry that still stands: it has not been used up, and everything it was built from still stands
-as well, with the same value as then, all the way down. Finished work is the only exception: it stays
-done when a value is forgotten. -/
-inductive Stands (known : List Known) : Known → Prop
-  | intro (k : Known) (mem : k ∈ known) (good : k.spent = false) (source : Input → Known)
-      (same : k.firm = false → ∀ i ∈ k.inputs,
-        (source i).fact = i.fact ∧ (source i).value.data = i.value.data)
-      (deep : k.firm = false → ∀ i ∈ k.inputs, Stands known (source i)) :
-      Stands known k
-
-/-- **Nothing outlives what it was built from.** Whatever the engine finds in the notebook stands. -/
-theorem look_stands {known : List Known} {fact : String} {k : Known} (h : look known fact = some k) :
-    Stands known k := by
-  have go : ∀ (fuel : Nat) (fact : String) (k : Known), alive fuel known fact = some k →
-      Stands known k := by
-    intro fuel
-    induction fuel with
-    | zero => intro _ _ h; simp [alive] at h
-    | succ fuel ih =>
-      intro fact k h
-      unfold alive at h
-      split at h
-      · cases h
-      rename_i x found
-      split at h
-      · rename_i all
-        cases h
-        simp only [Bool.and_eq_true, Bool.not_eq_true'] at all
-        have below : k.firm = false → ∀ i ∈ k.inputs, ∃ x, alive fuel known i.fact = some x
-            ∧ x.value.data = i.value.data := by
-          intro soft i hi
-          have := List.all_eq_true.mp all.2 i hi
-          split at this
-          · rename_i x here
-            exact ⟨x, here, by simpa using this⟩
-          · simp [soft] at this
-        refine .intro k (List.mem_of_find?_eq_some found) all.1
-          (fun i => (alive fuel known i.fact).getD k) (fun soft i hi => ?_) fun soft i hi => ?_
-        · obtain ⟨x, here, same⟩ := below soft i hi
-          rw [here]
-          exact ⟨by simpa using List.find?_some (alive_find here), same⟩
-        · obtain ⟨x, here, _⟩ := below soft i hi
-          rw [here]; exact ih _ _ here
-      · cases h
-  exact go _ _ _ h
 
 /-- One level of it, with the entry that is found. -/
 theorem look_inputs {known : List Known} {fact : String} {k : Known} (h : look known fact = some k)
@@ -127,11 +82,64 @@ theorem mem_gather {f : Fact} {known : List Known} {i : Input} (h : i ∈ f.gath
     obtain ⟨mem, name⟩ := look_mem found
     exact ⟨k, mem, by simpa [name] using found, rfl, rfl, rfl⟩
 
-/-- Whatever is handed to application code stands. -/
-theorem gather_stands {f : Fact} {known : List Known} {i : Input} (h : i ∈ f.gather known) :
-    ∃ k, Stands known k ∧ k.fact = i.fact ∧ k.value = i.value ∧ k.trust = i.trust := by
-  obtain ⟨k, _, found, same⟩ := mem_gather h
-  exact ⟨k, look_stands found, same⟩
+/-- What has been kept stays. -/
+theorem distinct_keeps {x : Input} (all : List Input) : ∀ sofar : List Input, x ∈ sofar →
+    x ∈ all.foldl (fun all i => if all.any fun x => x.fact == i.fact then all else all ++ [i]) sofar := by
+  induction all with
+  | nil => exact fun _ h => h
+  | cons y rest ih =>
+    intro sofar h
+    rw [List.foldl_cons]
+    split
+    · exact ih _ h
+    · exact ih _ (by simp [h])
+
+/-- Of every fact there is one left. -/
+theorem distinct_mem {i : Input} (all : List Input) : ∀ sofar : List Input, i ∈ all →
+    ∃ x ∈ all.foldl (fun all i => if all.any fun x => x.fact == i.fact then all else all ++ [i]) sofar,
+      x.fact = i.fact := by
+  induction all with
+  | nil => exact fun _ h => nomatch h
+  | cons y rest ih =>
+    intro sofar h
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp h with rfl | h
+    · split
+      · rename_i there
+        obtain ⟨x, hx, same⟩ := List.any_eq_true.mp there
+        exact ⟨x, distinct_keeps rest _ hx, by simpa using same⟩
+      · exact ⟨i, distinct_keeps rest _ (by simp), rfl⟩
+    · exact ih _ h
+
+/-- If what `f` needs is there, then what is gathered for it is enough. -/
+theorem gather_met {f : Fact} {known : List Known} (h : f.ready known = true) :
+    f.metBy (f.gather known) = true := by
+  unfold Fact.metBy
+  refine List.all_eq_true.mpr fun group hg => ?_
+  obtain ⟨way, hw, good⟩ := List.any_eq_true.mp (List.all_eq_true.mp h group hg)
+  refine List.any_eq_true.mpr ⟨way, hw, List.all_eq_true.mpr fun n hn => ?_⟩
+  have holds := List.all_eq_true.mp good n hn
+  unfold Need.holds at holds
+  cases found : look known n.fact with
+  | none => simp [found] at holds
+  | some k =>
+    have name := (look_mem found).2
+    have there : ({ fact := k.fact, value := k.value, trust := k.trust } : Input)
+        ∈ f.allNeeds.flatMap fun group =>
+          (group.filter fun way => way.all fun n => n.holds known).flatMap fun way =>
+            way.filterMap fun n =>
+              (look known n.fact).map fun k => { fact := k.fact, value := k.value, trust := k.trust } :=
+      List.mem_flatMap.mpr ⟨group, hg, List.mem_flatMap.mpr ⟨way, List.mem_filter.mpr ⟨hw, good⟩,
+        List.mem_filterMap.mpr ⟨n, hn, by rw [found]; rfl⟩⟩⟩
+    obtain ⟨i, hi, same⟩ := distinct_mem _ [] there
+    have hi : i ∈ f.gather known := hi
+    obtain ⟨x, _, here, _, value, trust⟩ := mem_gather hi
+    have same : i.fact = n.fact := same.trans name
+    rw [same, found] at here; cases here
+    unfold Need.metBy
+    refine List.any_eq_true.mpr ⟨i, hi, ?_⟩
+    rw [found] at holds
+    simpa [same, ← value, ← trust] using holds
 
 theorem agreed_sub {a : Agent} {known : List Known} {inputs : List Input} {i : Input}
     (h : i ∈ agreed a known inputs) : i ∈ inputs :=

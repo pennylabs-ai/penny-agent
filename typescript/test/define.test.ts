@@ -191,6 +191,12 @@ test("an agent that can hand over needs someone to hand over to", () => {
   assert.throws(make, /needs a `handoff`/);
 });
 
+test("a pace that an output brings along is checked like one of the agent", () => {
+  const output = { say() {}, hush() {}, pace: { first: 800, again: 7000, limit: 0, quiet: 0, nudges: 2 } };
+  const make = () => new Conversation(agent({ role: "x" }), { model: new ScriptedModel([]), output });
+  assert.throws(make, /this output cannot be used:\n- the time limit must be more than zero/);
+});
+
 test("an object that is said aloud without a text is reported", async () => {
   const quote = lookup("the quote", { do: () => ({ cents: 1000 }) });
   const buy = act("buy", { needs: { quote }, confirm: "Buy it for {quote}?", do: () => {} });

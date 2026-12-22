@@ -264,6 +264,24 @@ def Agent.isConfirm (a : Agent) (fact : String) : Bool :=
 def Agent.wantsButton (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.button).getD false
 
+/-- `name` needs `fact`, directly or through others. `fuel` bounds the depth. -/
+def Agent.leads (a : Agent) : Nat → String → String → Bool
+  | 0, _, _ => false
+  | fuel + 1, name, fact =>
+    name == fact || (((a.find name).map fun f => f.needed).getD []).any fun n => a.leads fuel n fact
+
+/-- It concerns the person: they can ask for it, or it is something that the model is to know. -/
+def Fact.shows (f : Fact) (a : Agent) : Bool :=
+  match f.how with
+  | .know _ => !f.needs.isEmpty
+  | _ => a.can.contains f.name || (a.always.contains f.name && !f.acts)
+
+/-- Only acts that go on quietly in the background have a use for it. -/
+def Agent.quiet (a : Agent) (fact : String) : Bool :=
+  let fuel := a.facts.length + 1
+  (a.always.any fun w => a.isAct w && a.leads fuel w fact)
+    && !a.facts.any fun f => f.shows a && a.leads fuel f.name fact
+
 /-- Unless we know better, it is a secret. -/
 def Agent.isSecret (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.secret).getD true

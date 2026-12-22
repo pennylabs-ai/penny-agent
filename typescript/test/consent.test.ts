@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, agent, ask, Conversation, either, given, infer, lookup, type Request, ScriptedModel } from "../src/index.ts";
+import type * as core from "../src/core.ts";
 import type { Line } from "../src/scripted.ts";
 import { Stage, type StageOptions } from "./stage.ts";
 
@@ -330,4 +331,132 @@ test("a side answer comes before the question, not on top of it", async () => {
   await stage.says("5 seats please");
   await stage.says("And what would 9 be?");
   assert.equal(stage.reply, "Let me see. Nine would be $90. Buy it for $50?");
+});
+
+/** Books a table, and asks first. The question has been put `asks` times when `reply` comes. */
+const booking = async (
+  { asks, reply, read, script, speed }: {
+    asks: number; reply: string; script: Line[]; speed?: number;
+    read: (reply: string, sleep: (ms: number) => Promise<void>) => Promise<core.Reading>;
+  },
+) => {
+  const booked: string[] = [];
+  const guests = ask("how many guests");
+  const time = ask("the time");
+  const book = act("book a table", {
+    needs: { guests, time },
+    confirm: "A table for {guests} at {time}. Shall I book it?",
+    do: ({ time }) => void booked.push(time),
+    done: "It's booked for {time}.",
+  });
+  const stage: Stage = new Stage(agent({ role: "x", can: { book }, pace: { quiet: 0 } }), {
+    ...(speed !== undefined && { speed }),
+    read: ({ reply }) => (reply.endsWith("?") ? "other" : read(reply, stage.clock.sleep)),
+    script: [
+      { note: { want: "book", facts: [fact("guests", "4", "four"), fact("time", "6 PM", "6")] } },
+      ...Array.from({ length: asks - 1 }, () => ({ say: "Yes, there is." })),
+      ...script,
+      ...Array.from({ length: 20 }, () => ({ say: "" })),
+    ],
+  });
+  await stage.begin();
+  await stage.says("A table for four at 6", 8000);
+  for (const question of ["Is there parking?", "Is there a vegan dish?"].slice(0, asks - 1)) await stage.says(question, 8000);
+  await stage.says(reply, 20_000);
+  return { stage, booked };
+};
+
+for (const speed of [undefined, 20]) {
+  for (const asks of [1, 2, 3]) {
+    test(`a clear yes counts however long it takes to read, after ${asks} of our questions${speed ? ", spoken" : ""}`, async () => {
+      const { booked } = await booking({
+        asks, reply: "Yes please", ...(speed !== undefined && { speed }),
+        // Longer than the first pause, so that "One moment." is said in between.
+        read: async (_, sleep) => { await sleep(1200); return "yes"; },
+        script: [{ say: "Great, all done!", after: 1200 }],
+      });
+      assert.deepEqual(booked, ["6 PM"]);
+    });
+  }
+}
+
+for (const asks of [1, 3]) {
+  for (const reading of ["no", "other"] as const) {
+    for (const [first, noteAfter, readAfter] of [["the reading", 500, 100], ["the note", 100, 500]] as const) {
+      test(`"No, make it 8:30" is a correction, if it is read as "${reading}", after ${asks} questions, and ${first} comes first`, async () => {
+        const { stage, booked } = await booking({
+          asks, reply: "No, make it 8:30",
+          read: async (reply, sleep) => { if (reply === "Yes") return "yes"; await sleep(readAfter); return reading; },
+          script: [{ say: "", after: noteAfter, note: { facts: [fact("time", "8:30 PM", "8:30")] } }],
+        });
+        assert.match(stage.reply, /A table for 4 at 8:30 PM/);
+        await stage.says("Yes", 8000);
+        assert.deepEqual(booked, ["8:30 PM"]);
+      });
+    }
+  }
+}
+
+/** They answer a question, and "One moment." is said while that is still being read. */
+const waiting = async (reply: string, next: Line, read: (reply: string) => "yes" | "other") => {
+  const booked: string[] = [];
+  const time = ask("the time");
+  const book = act("book", { needs: { time }, confirm: "At {time}. Shall I book it?", do: ({ time }) => void booked.push(time) });
+  const stage: Stage = new Stage(agent({ role: "x", can: { book }, pace: { quiet: 0 } }), {
+    speed: 20,
+    read: async ({ reply }) => { await stage.clock.sleep(1500); return read(reply); },
+    script: [
+      { note: { want: "book", facts: [fact("time", "6 PM", "6")] } },
+      next,
+      ...Array.from({ length: 10 }, () => ({ say: "" })),
+    ],
+  });
+  await stage.begin();
+  await stage.says("Book it at 6", 5000);
+  await stage.says(reply, 1300);
+  assert.equal(stage.reply, "One moment.");
+  return { stage, booked };
+};
+
+for (const what of ["the call of the model fails", "somebody coughs"]) {
+  test(`a yes is not lost if ${what} while it is read`, async () => {
+    const { stage, booked } = await waiting("Yes please", { say: "", after: 1400, fail: what.includes("fails") }, () => "yes");
+    if (what === "somebody coughs") {
+      stage.talk.speaking();
+      await stage.pass(200);
+      stage.talk.said("");
+    }
+    await stage.pass(10_000);
+    assert.deepEqual(booked, ["6 PM"]);
+  });
+}
+
+test("after we have said something else, a yes is not an answer to the question before it", async () => {
+  const { stage, booked } = await waiting("Hm, is the terrace nice?", { say: "", after: 1400, fail: true }, (reply) => (reply.includes("love") ? "yes" : "other"));
+  await stage.says("Yes, I love it", 10_000);
+  assert.deepEqual(booked, []);
+  assert.equal(stage.heard.at(-1)!.text, "At 6 PM. Shall I book it?");
+});
+
+test("of an either, all that is handed over has been read out", async () => {
+  const email = ask("their email");
+  const phone = ask("their phone number");
+  const time = ask("the time");
+  const given: object[] = [];
+  const contact = either({ email }, { phone });
+  const book = act("book", { needs: { time, contact }, confirm: "At {time}, and we reach you at {contact}. Right?", do: (inputs) => void given.push(inputs) });
+  const stage = new Stage(agent({ role: "x", can: { book }, pace: { quiet: 0 } }), {
+    read: () => "yes",
+    script: [
+      { note: { want: "book", facts: [fact("time", "6 PM", "6"), fact("email", "ana@example.com"), fact("phone", "555 0100")] } },
+      ...Array.from({ length: 10 }, () => ({ say: "" })),
+    ],
+  });
+  await stage.begin();
+  await stage.says("6, ana@example.com or 555 0100", 8000);
+  assert.match(stage.reply, /ana@example\.com/);
+  assert.match(stage.reply, /555 0100/);
+  await stage.says("yes", 8000);
+  assert.equal(given.length, 1);
+  assert.match(JSON.stringify(given), /ana@example\.com.*555 0100/);
 });

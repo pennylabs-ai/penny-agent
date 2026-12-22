@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type * as core from "./core.ts";
-import { type Chunk, type Model, readingOf, readingPrompt, type Request } from "./model.ts";
+import { chunksOf, type Model, readingOf, readingPrompt } from "./model.ts";
 
 type Params = Anthropic.Beta.MessageCreateParamsStreaming;
 
@@ -29,37 +29,25 @@ export function claude(options: ClaudeOptions = {}): Model {
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default" as const,
   };
+  // The model gets no tools. What it writes before it calls one may come back empty or shortened, and
+  // these are the words that people hear. Plain text comes back as it was written, word by word.
+  const words = async function* (prompt: core.Prompt, signal: AbortSignal): AsyncGenerator<string> {
+    const stream = client.beta.messages.stream(
+      {
+        ...base,
+        system: [{ type: "text", text: prompt.system, cache_control: { type: "ephemeral" } }],
+        messages: messagesOf(prompt),
+      },
+      { signal },
+    );
+    for await (const event of stream) {
+      if (event.type === "content_block_delta" && event.delta.type === "text_delta") yield event.delta.text;
+    }
+    if ((await stream.finalMessage()).stop_reason === "refusal") throw new Error("the model declined to answer");
+  };
   return {
-    async *reply({ prompt, tool }: Request, signal: AbortSignal): AsyncGenerator<Chunk> {
-      const stream = client.beta.messages.stream(
-        {
-          ...base,
-          system: [{ type: "text", text: prompt.system, cache_control: { type: "ephemeral" } }],
-          messages: messagesOf(prompt),
-          tools: [
-            {
-              name: tool.name,
-              description: tool.description,
-              input_schema: tool.schema as Anthropic.Beta.BetaTool.InputSchema,
-              eager_input_streaming: true,
-            },
-          ],
-        },
-        { signal },
-      );
-      for await (const event of stream) {
-        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-          yield { kind: "text", text: event.delta.text };
-        } else if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
-          yield { kind: "spoken" };
-        }
-      }
-      const { stop_reason, content } = await stream.finalMessage();
-      if (stop_reason === "refusal") throw new Error("the model declined to answer");
-      // Any other reason can leave a note half written, and half a note is worse than none.
-      if (stop_reason !== "tool_use") return;
-      const note = content.findLast((block) => block.type === "tool_use" && block.name === tool.name);
-      if (note?.type === "tool_use") yield { kind: "note", input: note.input };
+    reply({ prompt }, signal) {
+      return chunksOf(words(prompt, signal));
     },
 
     async read(exchange: core.Exchange, signal: AbortSignal): Promise<core.Reading> {

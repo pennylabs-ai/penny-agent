@@ -406,3 +406,100 @@ test("a notice is heard before what depends on it, and only then is the text unl
   assert.equal(stage.transcript, "penny: Sure.\npenny: This is not advice.\npenny: It is 4 percent.");
   assert.deepEqual(stage.model.requests.map((r) => r.prompt.situation.includes("4 percent")), [false, true]);
 });
+
+/** A model that says the same and hands in the same note, however often it is called. */
+const stubborn = (line: Line) => many({ after: 500, ...line }, 3000);
+
+for (const kind of ["lookup", "act"] as const) {
+  test(`${kind === "act" ? "an act" : "a lookup"} that said no is not tried again because the model repeats its note`, async () => {
+    let runs = 0;
+    const guests = ask("how many guests");
+    const work = async () => { runs++; await stage.clock.sleep(300); return no("we have no table for so many"); };
+    const tables = lookup("free tables", { needs: { guests }, do: work });
+    const hold = act("hold a table", { needs: { guests }, confirm: false, do: work });
+    const name = kind === "lookup" ? "tables" : "hold";
+    const stage: Stage = new Stage(agent({ role: "x", can: kind === "lookup" ? { tables } : { hold }, pace }), {
+      script: stubborn({ say: "Let me see.", note: { want: name, facts: [fact("guests", "50", "fifty")] } }),
+    });
+    await stage.begin();
+    await stage.says("A table for fifty please", 600_000);
+    assert.equal(runs, 1);
+    assert.ok(stage.model.requests.length <= 8, `${stage.model.requests.length} calls of the model`);
+    // But when they insist, it is tried again.
+    await stage.says("Really, a table for fifty please", 600_000);
+    assert.equal(runs, 2);
+  });
+}
+
+test("a what-if that the model repeats is answered, and not looked up without end", async () => {
+  let runs = 0;
+  const guests = ask("how many guests");
+  const price = lookup("the price", { needs: { guests }, do: async ({ guests }) => { runs++; await stage.clock.sleep(300); return `${guests}0 dollars`; } });
+  const stage: Stage = new Stage(agent({ role: "x", can: { price }, pace }), {
+    script: stubborn({ say: "For fifty it is 500 dollars.", note: { suppose: [{ fact: "price", given: [fact("guests", "50", "fifty")] }] } }),
+  });
+  await stage.begin();
+  await stage.says("What would it be for fifty?", 600_000);
+  assert.ok(runs <= 2, `looked up ${runs} times`);
+  assert.ok(stage.model.requests.length <= 8, `${stage.model.requests.length} calls of the model`);
+});
+
+for (const customerToo of [false, true]) {
+  test(`what a lookup unlocks is told, even if quiet work needs it as well${customerToo ? ", and it is work of its own" : ""}`, async () => {
+    const phone = ask("their phone number");
+    const customer = lookup("the customer", { needs: { phone }, do: async () => { await stage.clock.sleep(1500); return "Sam Lee, on the plus plan"; } });
+    const refunds = know("how refunds work for customers", "Plus customers get refunds within 60 days.", { needs: { customer } });
+    const log = act("log the call", { needs: { customer }, confirm: false, do: () => {}, changes: [] });
+    const stage: Stage = new Stage(agent({ role: "x", knows: { refunds }, always: { ...(customerToo && { customer }), log }, pace }), {
+      script: [
+        { say: "Let me look that up.", note: { facts: [fact("phone", "555 0100")] } },
+        ...Array.from({ length: 10 }, () => ({ prompt }: Request): Line => ({ say: prompt.situation.includes("within 60 days") ? "You can return it within 60 days." : "Hm." })),
+      ],
+    });
+    await stage.begin();
+    await stage.says("My number is 555 0100. Can I still return it?", 60_000);
+    assert.equal(stage.reply, "Let me look that up. You can return it within 60 days.");
+  });
+}
+
+test("a what-if that takes too long is told to them, not forgotten", async () => {
+  const guests = ask("how many guests");
+  const price = lookup("the price", { needs: { guests }, do: ({ guests }) => (guests === "4" ? "40 dollars" : new Promise<string>(() => {})) });
+  const book = act("book", { needs: { guests, price }, confirm: "A table for {guests}, {price}?", do: () => {} });
+  const stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    script: [
+      { say: "Let me check.", note: { want: "book", facts: [fact("guests", "4", "four")], suppose: [{ fact: "price", given: [fact("guests", "50", "fifty")] }] } },
+      ...Array.from({ length: 10 }, () => ({ prompt }: Request): Line => ({ say: /took too long/.test(prompt.situation) ? "I could not find out for fifty." : "" })),
+    ],
+  });
+  await stage.begin();
+  await stage.says("A table for four. And what would it be for fifty?", 600_000);
+  assert.equal(stage.heard.filter((h) => h.text === "I could not find out for fifty.").length, 1);
+});
+
+for (const how of ["they cough", "they ask back"]) {
+  test(`the result of a what-if is still there if ${how} while it is said`, async () => {
+    const guests = ask("how many guests");
+    const price = lookup("the price", { needs: { guests }, do: async ({ guests }) => { await stage.clock.sleep(300); return `${guests}0 dollars`; } });
+    const stage: Stage = new Stage(agent({ role: "x", can: { price }, pace }), {
+      speed: 50,
+      script: [
+        { say: "Let me see.", note: { suppose: [{ fact: "price", given: [fact("guests", "50", "fifty")] }] } },
+        ...Array.from({ length: 10 }, () => ({ prompt }: Request): Line => ({ say: prompt.situation.includes("500 dollars") ? "For fifty people it would be 500 dollars." : "Hm." })),
+      ],
+    });
+    await stage.begin();
+    await stage.says("What would it be for fifty?", 1500);
+    assert.equal(stage.heard.at(-1)!.text, "For fifty people it would be 500 dollars.");
+    stage.talk.speaking();
+    await stage.pass(300);
+    stage.talk.said(how === "they cough" ? "" : "Sorry, how much?");
+    await stage.pass(5000);
+    // It was cut, so the model still sees it, and says it again.
+    assert.equal(stage.heard.at(-1)!.text, "For fifty people it would be 500 dollars.");
+    assert.match(stage.model.requests.at(-1)!.prompt.situation, /500 dollars/);
+    // Once they have heard it, it is no longer listed: it can be read in the conversation.
+    await stage.says("Thanks", 5000);
+    assert.doesNotMatch(stage.model.requests.at(-1)!.prompt.situation, /What-if results/);
+  });
+}

@@ -1,6 +1,7 @@
 import Lean
 import Penny.Proofs.Guarantees
 import Penny.Proofs.Secrets
+import Penny.Proofs.Words
 
 /-!
 # Nothing is taken on trust
@@ -24,18 +25,19 @@ guaranteed
   Penny.step_changes
   Penny.gate
   Penny.consent
+  Penny.consent_named
   Penny.button
   Penny.once
   Penny.no_repeat
   Penny.picked
+  Penny.up_to_date
   Penny.last_word
   Penny.never_talks_over
-  Penny.look_stands
-  Penny.gather_stands
-  Penny.Checked.named
+  Penny.stops_talking
   Penny.secrets_kept
   Penny.asides_kept
   Penny.lines_kept
+  Penny.mistakes_kept
   Penny.locks_hold
 
 /-!

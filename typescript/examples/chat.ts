@@ -3,8 +3,10 @@
 import { createInterface } from "node:readline/promises";
 import { Conversation } from "../src/index.ts";
 import { pickAgent } from "./agents.ts";
-import { modelFromEnv } from "./models.ts";
+import { explain, modelFromEnv, setUp } from "./models.ts";
 
+const agent = await setUp(() => pickAgent(process.argv[2]));
+const models = await setUp(modelFromEnv);
 const input = createInterface({ input: process.stdin, output: process.stdout });
 
 /** The utterance that is on the current line. */
@@ -14,8 +16,8 @@ const newline = () => {
   current = undefined;
 };
 
-const talk: Conversation = new Conversation(pickAgent(process.argv[2]), {
-  ...(await modelFromEnv()),
+const talk: Conversation = new Conversation(agent, {
+  ...models,
   output: {
     say(id, text) {
       if (id !== current) newline();
@@ -34,7 +36,7 @@ const talk: Conversation = new Conversation(pickAgent(process.argv[2]), {
     },
     leave: () => input.close(),
   },
-  onError: (error, where) => process.stderr.write(`(Error while ${where}: ${String(error)})\n`),
+  onError: (error, where) => process.stderr.write(`(Error while ${where}: ${explain(error)}.)\n`),
 });
 
 talk.begin();

@@ -103,10 +103,16 @@ A yes to an act is itself a fact, with the values it is about as its inputs. It 
    sees no history, so nothing that was said before can colour it. At the same time the main model prepares its answer,
    which is held back.
 5. On a yes the engine starts the act, and the words of the main model are dropped, since "All done!" would come too
-   early. On anything else its words are said, and the question comes back later if it is still needed.
+   early. On anything else its words are said, and the question comes back later if it is still needed. A reading that
+   fails counts as neither yes nor no.
 
 The yes is used up by the act that it starts. If anything it was about changes before that, it no longer counts. If the
-person says something else first, it is gone.
+person says something else first, it is gone. And a "yes" that comes after we have talked about something else is no
+answer to the question before that: it is asked again.
+
+If the call to the model fails while a reply is being read, or somebody coughs, the question stays open and their reply
+is read again. After three questions without a clear yes or no the engine stops asking and tells the model so, but not
+before it has understood the third reply. If they ask for it again, it starts afresh.
 
 A button skips the reading, and gives the trust `verified`. On a phone a key does the same, also while the question is
 still being read out: the voice stops, and the key counts if the last value had been heard by then.
@@ -116,18 +122,27 @@ still being read out: the voice stops, and the key counts if the last value had 
 It gets a prompt in three parts: instructions that never change, the conversation, which only grows, and the situation,
 which comes last. Providers can cache the first two, which saves time before the first word.
 
-It answers with plain text, and then with at most one call of its only tool, `note`:
+It gets no tools. It writes what it wants to say, as plain text. If there is anything to note, it goes on with the mark
+`<note>` and one JSON object:
 
 - `facts`: what they said, each with a quote; `want` and `drop`: what they ask for, or no longer want
 - `asked`: what it has just asked them for
 - `suppose`: a lookup with other values, for "and for fifty people?"
 - `wait`, `human`, `bye`: they need a moment, a person, or nothing more
 
-Your functions are not tools. The model does not see them and cannot call them. It writes down what people said, and the
-engine decides what follows from it.
+What comes before the mark is said, sentence by sentence, while the rest is still being written. A tool would seem the
+natural place for the note, but some models do not return in full what they write before they call one. With Claude Opus
+5.6 anything longer than a sentence or two comes back [empty, or as a summary if you ask for
+it](https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates), and those are the words that people
+are waiting for. Plain text is also what every provider can stream.
+
+Your functions are not tools either. The model does not see them and cannot call them. It writes down what people said,
+and the engine decides what follows from it.
 
 What it writes is checked: facts that do not exist, dates that are not dates, quotes that nobody said, choices that
-nobody offered. It is told about mistakes, and gets another turn, at most twice for each time that the person speaks.
+nobody offered. It is told about mistakes, and gets another turn, at most twice for each time that the person speaks. A
+note that says again what is known already changes nothing and starts nothing. And whatever the model does, it is called
+at most eight times before the person speaks again.
 
 **There are no phrase lists.** The engine normalizes text to find a quote in it and to compare a guess with what was said
 in the end. It cuts text into sentences by the Unicode rules. It never looks for particular words, and there is no place
@@ -148,7 +163,9 @@ Most of the time it does not come to that:
 - Lookups run at the same time as each other and as the model. The engine waits for the ones that matter for the answer
   before it asks the model again, and not for those that work quietly in the background.
 - If a sentence breaks off and nobody interrupted it, the rest of that reply is dropped, and the model is asked to finish
-  what it was saying. Going on with the next sentence would leave a hole.
+  what it was saying. Going on with the next sentence would leave a hole. A question of the engine that was to follow is
+  put after that.
+- The result of a what-if stays with the model until people have heard an answer, also if they cough or ask back.
 - Acts are announced at once, because the person has just agreed to them.
 
 A filler is worth little when an answer is fast, and something when it is slow. In a study with 54 people and virtual

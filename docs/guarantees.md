@@ -14,9 +14,9 @@ person who lies, or a reply that comes twice. Nothing is assumed about them. The
 whatever state the conversation is, or about the configuration alone.
 
 They are in [`core/Penny/Proofs`](../core/Penny/Proofs), most of them in
-[`Guarantees.lean`](../core/Penny/Proofs/Guarantees.lean) and [`Secrets.lean`](../core/Penny/Proofs/Secrets.lean).
-[`Proofs.lean`](../core/Proofs.lean) fails to build if one of them rests on anything but Lean's three standard axioms, and
-CI has Lean's kernel check every proof a second time.
+[`Guarantees.lean`](../core/Penny/Proofs/Guarantees.lean), [`Words.lean`](../core/Penny/Proofs/Words.lean) and
+[`Secrets.lean`](../core/Penny/Proofs/Secrets.lean). [`Proofs.lean`](../core/Proofs.lean) fails to build if one of them
+rests on anything but Lean's three standard axioms, and CI has Lean's kernel check every proof a second time.
 
 ## What is proved
 
@@ -25,26 +25,32 @@ About a whole conversation:
 | Theorem | In words |
 |---|---|
 | `gate` | When your code is started, every one of its needs is met by the very values that it is handed: they are known, trusted enough, and pass their conditions. A value that passes for *verified* came from your application, from what your code returned, from a line that was heard, or from a button that was pressed. Never from a model. A value that passes for *heard* is a yes, or a model noted it with a quote of words that the person had really said by then. |
-| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else, and the reply was made of what the person really said after we began to ask. The yes belongs to exactly the values that the act is handed: if one of them had changed since, the yes would be gone. Which of them the question says aloud is the subject of `Checked.named`. |
+| `consent` | When an act that needs a yes is started, the question was said, and it was heard: all of it, or at least up to its last value. Then the person agreed, by pressing the button of that question, or in words that a model read as a yes. That model was shown the question and the reply, and nothing else, and the reply was made of what the person really said after we began to ask. The yes belongs to exactly the values that the act is handed: if one of them had changed since, the yes would be gone. |
+| `consent_named` | Every value that the act is handed, and that the person said or picked or the model worked out, was named in what they heard of the question, unless it is secret. What was looked up, given or is secret need not be named, so write a price into the question if they should know it. |
 | `button` | If the question wants a button, nothing but the button of that question counts. |
 | `once` | At no point have more acts been started on a yes than yeses have come in. This is a count. That each act has a yes of its own is tested. |
 | `no_repeat` | Before an act is started again, every earlier start of it was answered with a clear "done" or "no". An error or a timeout is not an answer. |
 | `picked` | What was picked is one of the items that your code offered, with your value for it. This also holds for a what-if. |
+| `up_to_date` | Whatever your code is handed still counts at that moment. Your application has not said otherwise about it, nor about anything that it was made from, all the way down. What was looked up or noted for other values is not used for these. Only a finished act stays done, whatever changes afterwards. |
 | `last_word` | When your application has supplied a value for a `given` fact, or has taken it back, your code is handed just that value, or none at all, until your application says something else. Nothing that a person or a model says brings back what was there before. |
 | `never_talks_over` | From the moment somebody starts to speak until they have finished, or have pressed a button, nothing is said, not even a filler, whatever else happens. |
+| `stops_talking` | If something of ours is still on its way to them when they start to speak, the voice is told to stop at once. Only the last sentence of a conversation that is over plays to its end. |
 
 About one moment, in any state, or about the configuration:
 
 | Theorem | In words |
 |---|---|
-| `Checked.named` | If a yes covers something that the person said or picked, or that the model worked out, the question names it, unless it is secret. What was looked up, given or is secret need not be named, so write a price into the question if they should know it. |
-| `look_stands`, `gather_stands` | Nothing that is known, and nothing that your code is handed, outlives a value that it was made from, or one that this was made from, all the way down. Only finished acts stay done when something is forgotten. |
 | `secrets_kept` | Put other secret values in place of the ones that the engine remembers, wherever it keeps them, and the prompt is the same, letter for letter. The others only have to meet the same conditions, and be the same as each other where the first ones were. |
 | `asides_kept`, `lines_kept` | The same goes for what the model is told of a what-if, and for the lines that the engine says. |
+| `mistakes_kept` | What the model is told about mistakes in its note is made from that note and the configuration, never from what is known. Which mistake it is told about can still depend on what is known. |
 | `locks_hold` | If other words were written in the reference texts whose needs are not met, the prompt would be the same. |
 
 A secret can still show in what happens because of it: that it is known, whether it met a condition, whether it is the
-same as before, and whatever your code makes of it. If `do` puts a PIN into the result of a lookup that is not secret, the model sees it there.
+same as before, and whatever your code makes of it. If `do` puts a PIN into the result of a lookup that is not secret,
+the model sees it there. The same goes for the reason that you give with `no`.
+
+The last two in the first table need your output to report when somebody starts to speak. A chat does not, and does not
+have to.
 
 When a model asks "what if" with `suppose`, the lookup behind it runs with values that are only supposed. `gate` holds
 there too, and none of those values passes for verified. An act is never started that way.
@@ -60,8 +66,8 @@ change is checked against stored traces from Lean, and against new random conver
 and after each one the whole state has to be the same.
 
 **That the TypeScript around the core does its part.** It calls the models, runs your code, keeps the time and passes on
-words. It is written by hand and small, and it is tested with a scripted model and an artificial clock. Two random tests
-run every time. One sends 1,500 conversations through the core alone, with events that come twice, late or not at all.
+words. It is written by hand and small, and it is tested with a scripted model and an artificial clock. Random tests run
+every time. One sends 1,500 conversations through the core alone, with events that come twice, late or not at all.
 The other plays 300 through everything: a model that notes nonsense or is down, a voice that falls silent, a screen that
 is gone, code that fails, and somebody who interrupts and presses keys. It compares what was done and what counts as
 heard with what really came out, and it checks that nobody is left waiting for the rest of an answer.
@@ -72,6 +78,10 @@ with it.
 
 **That secrets stay out of a whole conversation.** The same 500 random conversations are held twice, with other secrets
 the second time. Every prompt and every word that is said has to be the same.
+
+**That finished work is not done again unasked.** It is proved that an act is not started again before its last start
+was answered. After a "done", the model may note once more that they want it, or an act in `always` may have its values
+looked up again. That neither does the work a second time is tested.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
 own. They show what the engine does. They do not show how well a model plays its part.

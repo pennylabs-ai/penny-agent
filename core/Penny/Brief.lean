@@ -54,9 +54,27 @@ def manners : List String :=
    "Stay in your role. If they want something you cannot do, say so and offer what you can do.",
    "Match their language and their mood. When someone is upset, acknowledge it once and then help."]
 
+/-- Where the words of the model end and its note begins. What comes after it is never said. -/
+def mark : String := "<note>"
+
+/-- What a note can say, in JSON. A note is written behind the words, as text, and not handed in with
+a tool: providers may shorten or hide what a model writes before it calls one. -/
+def Agent.noting (a : Agent) : List String :=
+  (if a.notable.isEmpty then [] else
+    ["\"facts\": what they told you, picked or corrected in their last message. A list of {\"fact\": its name, \"value\": text, \"quote\": their own words for it, copied exactly, or \"\" if you worked it out yourself}."])
+  ++ ["\"asked\": the names of the facts that you have just asked them for. A list."]
+  ++ (if a.can.isEmpty then [] else
+    ["\"want\": the name of something they ask for that is not listed yet as what they want.",
+     "\"drop\": the name of something they no longer want."])
+  ++ (if a.notable.isEmpty || a.lookups.isEmpty then [] else
+    ["\"suppose\": to compare, by looking something up with other values, without changing what is known. A list of {\"fact\": what to look up, \"given\": the other values, a list like that of facts}."])
+  ++ ["\"wait\": true if they asked for a moment."]
+  ++ (if a.human then ["\"human\": true if they want a person, or need one."] else [])
+  ++ ["\"bye\": true if they are done and you have said goodbye."]
+
 def workings (a : Agent) : List String :=
   ["You talk and take notes. An engine reads your notes, looks things up, does the work and reports back.",
-   "Speak first, then call the note tool once if there is anything to note. Say nothing after it.",
+   "Speak first. Then, if there is anything to note, write " ++ mark ++ " and one JSON object, and nothing after it. Only what comes before " ++ mark ++ " is said to them.",
    "Note only what the person really said, each with their own words as the quote.",
    "When you ask them for a fact, list it under asked.",
    "Never say that something is done, booked, changed or found unless it is listed under Done or Known.",
@@ -69,6 +87,7 @@ def Agent.system (a : Agent) : String :=
     ([a.role]
       ++ section_ "How you work:" (workings a)
       ++ (if a.bare then [] else section_ "How you talk:" manners)
+      ++ section_ "What a note can contain. Leave out what does not apply:" a.noting
       ++ section_ "Guidance:" a.guidance
       ++ section_ "What they can ask you to do (want):" a.menu
       ++ section_ "What you can note (facts):" a.notable
@@ -182,10 +201,12 @@ def situation (a : Agent) (s : State) : String :=
     (section_ "Known:" (knownLines a s)
       ++ section_ "You may now use:" (openLines a s)
       ++ section_ "Done:" (s.deeds.map (deedLine a))
-      ++ section_ "What-if results:" s.asides
+      ++ section_ "What-if results:" ((s.asides.filter fun x => !x.told s).map fun x => x.text)
       ++ section_ "Now:"
           (wantLines a s ++ shelvedLines a s ++ closingLines a s ++ questionLines a s ++ turnLines s)
-      ++ section_ "Correct this from your last note:" s.refused)
+      ++ section_ "Correct this from your last note:" s.refused
+      -- Its earlier answers are shown without their notes, so it might think that there were none.
+      ++ ["Write what you say. If there is anything to note, end with " ++ mark ++ " and the JSON."])
 
 def message (t : Turn) : Message :=
   { who := t.who

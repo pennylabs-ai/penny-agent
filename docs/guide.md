@@ -165,7 +165,7 @@ takes. So say in the first argument what that is.
 ## Acts
 
 An `act` changes something. It runs once, after a yes. It is started when the model notes that they want it, or that they
-want something else which needs it, or without either if it is in `always`.
+want something else which needs it, or without either if it, or something that needs it, is in `always`.
 
 ```ts
 const visits = lookup("their upcoming visits", {
@@ -361,9 +361,10 @@ what was prepared is thrown away and nobody notices. Every wrong guess costs a m
 right.
 
 What `speak` returns has to be a beginning of the text that it was given, in the same words. Only spaces, a different
-encoding of the same letters, and emoji do not matter. If your provider reports "eight thirty" for "8:30", work out how
-far that is in the text, because from the first difference on nothing counts as heard. If it cannot say what was heard,
-return less rather than more. What is reported as heard counts as heard. What was not heard is said again, three times in a row at most, and then not before they have said something.
+encoding of the same letters, emoji and invisible characters do not matter. If your provider reports "eight thirty" for
+"8:30", work out how far that is in the text, because from the first difference on nothing counts as heard. If it cannot
+say what was heard, return less rather than more. What is reported as heard counts as heard. What was not heard is said
+again, three times in a row at most, and then not before they have said something.
 
 ## Models
 
@@ -386,8 +387,8 @@ is cached. If a safety check declines a request, the API falls back to another m
 5.6 needs an organization with 30-day data retention; name another model if yours has none.
 
 For anything else, implement `Model`. It has two methods. `reply` streams `text`, then `spoken` as soon as it is certain
-that no more words will come, and then at most one `note`. Without `spoken`, the last sentence waits until the note has
-been written. `read` returns `"yes"`, `"no"` or `"other"`.
+that no more words will come, and then at most one `note`. The prompt asks for the note as JSON behind the mark `<note>`,
+and `chunksOf` turns a stream of such text into these pieces. `read` returns `"yes"`, `"no"` or `"other"`.
 
 ## Testing
 
@@ -416,8 +417,8 @@ assert.equal(trial.state.deeds.length, 0); // Nothing was cancelled, and nothing
 trial.end();
 ```
 
-- A `note` is what the model hands in with its one tool, `note`: `facts`, `want`, `drop`, `asked`, `suppose`, `wait`,
-  `human` and `bye`. `noteTool(receptionist).schema` is the schema that a real model gets.
+- A `note` is what the model writes down behind its words: `facts`, `want`, `drop`, `asked`, `suppose`, `wait`, `human`
+  and `bye`. The prompt describes them: `script.requests[0].prompt.system`.
 - `new ScriptedModel(lines, { read: () => "yes" })` says how a reply to a question is read. Without it, such a reply is an
   error.
 - `script.requests` holds every prompt that the model got, and `script.left` says how many lines were not used.

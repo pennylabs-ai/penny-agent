@@ -18,8 +18,14 @@ export function plain(text: string): string {
 /** The same text without line breaks or gaps, as it is said aloud. */
 export const oneLine = (text: string): string => text.replaceAll(/\s+/g, " ").trim();
 
-/** What makes no sound: spaces and pictures. */
-const silent = /^(\s|\p{Extended_Pictographic})/u;
+/** What makes no sound: spaces, pictures and flags. */
+const silent = /^(\s|\p{Extended_Pictographic}|\p{Regional_Indicator})/u;
+/** What cannot be seen, and the frame around the digit of a keycap. */
+const invisible = /[\p{Default_Ignorable_Code_Point}\u20E3]/gu;
+
+/** What there is to hear of a character, or nothing. */
+const sound = (character: string): string =>
+  silent.test(character) ? "" : character.normalize().replaceAll(invisible, "");
 
 /**
  * The beginning of `text` that `heard` covers, exactly as it is written in `text`. The two are
@@ -27,12 +33,13 @@ const silent = /^(\s|\p{Extended_Pictographic})/u;
  * other difference on: whoever says "twelve hundred" for "1200" has to report "1200".
  */
 export function upTo(text: string, heard: string): string {
-  const sounds = [...characters.segment(heard.normalize())].map((c) => c.segment).filter((c) => !silent.test(c));
+  const sounds = [...characters.segment(heard.normalize())].map((c) => sound(c.segment)).filter((c) => c !== "");
   let next = 0;
   let end = 0;
   for (const { segment, index } of characters.segment(text)) {
-    if (silent.test(segment)) continue;
-    if (sounds[next] !== segment.normalize()) return text.slice(0, end);
+    const expected = sound(segment);
+    if (expected === "") continue;
+    if (sounds[next] !== expected) return text.slice(0, end);
     next++;
     end = index + segment.length;
   }

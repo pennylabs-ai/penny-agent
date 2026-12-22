@@ -4,10 +4,10 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { chatPace, Conversation, voicePace } from "../../src/index.ts";
 import { agents, pickAgent } from "../agents.ts";
-import { modelFromEnv } from "../models.ts";
+import { explain, modelFromEnv, setUp } from "../models.ts";
 
 const port = Number(process.env["PORT"] ?? 7366);
-const models = await modelFromEnv();
+const models = await setUp(modelFromEnv);
 const talks = new Map<string, Conversation>();
 
 /** Only our own page may talk to us, and no other site that is open in the same browser. */
@@ -42,7 +42,7 @@ function open(name: string, voice: boolean, response: ServerResponse): void {
       }),
     onError: (error, where) => {
       console.error(`Error while ${where}:`, error);
-      send({ kind: "error", text: `Error while ${where}. The server's log says more.` });
+      send({ kind: "error", text: `Error while ${where}: ${explain(error)}.` });
     },
   });
   talks.set(talk.id, talk);

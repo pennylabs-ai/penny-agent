@@ -1,0 +1,12 @@
+# penny-agent
+
+The TypeScript SDK of [Penny](https://github.com/pennylabs-ai/penny-agent), an open source engine for conversational
+agents that talk naturally and keep to the rules. Chat and voice run on the same engine.
+
+Its core is written and proved in Lean and rendered to [`core.ts`](src/core.ts), so do not edit that file. Everything
+else here is written by hand.
+
+- [What it is, with an example](https://github.com/pennylabs-ai/penny-agent#readme)
+- [Guide](https://github.com/pennylabs-ai/penny-agent/blob/main/docs/guide.md)
+- [Guarantees](https://github.com/pennylabs-ai/penny-agent/blob/main/docs/guarantees.md)
+- [Architecture](https://github.com/pennylabs-ai/penny-agent/blob/main/docs/architecture.md)
