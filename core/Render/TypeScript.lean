@@ -18,7 +18,14 @@ def reserved : List String :=
    "null", "package", "private", "protected", "public", "return", "static", "super", "switch",
    "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield"]
 
-def ident (s : String) : String := if reserved.contains s then s ++ "_" else s
+/-- The names of `prelude.ts`. -/
+def preludeNames : List String :=
+  ["div", "filterMap", "findSome", "has", "lower", "mapSome", "mod", "same", "split", "takeWhile", "toList", "trim",
+   "unreachable", "withDefaults"]
+
+/-- The name of a variable. It must not hide a function of the prelude either. -/
+def ident (s : String) : String :=
+  if reserved.contains s || preludeNames.contains s then s ++ "_" else s
 
 structure Env where
   root : Name
@@ -448,11 +455,6 @@ def decl (d : Decl) : P Format := do
     let ps ← ps.mapM fun (x, t) => return f!"{ident x}: {← ty t}"
     return lines (comment doc ++
       [f!"export function {← valueName n}" ++ args ps ++ f!": {← ty r} " ++ (← block (← stmts .ret b))])
-
-/-- The names of `prelude.ts` that the program really uses. -/
-def preludeNames : List String :=
-  ["div", "filterMap", "findSome", "has", "lower", "mapSome", "mod", "same", "split", "takeWhile", "toList", "trim",
-   "unreachable", "withDefaults"]
 
 def occurs (needle hay : String) : Bool := (hay.splitOn needle).length > 1
 

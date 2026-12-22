@@ -116,6 +116,18 @@ There is no "not known". A missing value never opens anything. Limits compare to
 With `either`, the engine goes for the first way that is still open. A way on which they would have to take something
 back, or that waits for your application, comes after those. So put the one you prefer first.
 
+In a line and in `do`, an `either` goes by the name that you give it, because you cannot know which of its facts will be
+there:
+
+```ts
+const guardian = ask("whether a guardian is with them", { as: yesNo });
+export const rent = act("rent a bike", {
+  needs: { allowed: either({ age: atLeast(age, 18) }, { guardian }) },
+  confirm: "A bike, and for the age check I have: {allowed}. Shall I book it?",
+  do: ({ allowed }) => console.log(allowed), // { age: 30 }, or { guardian: true }, or both
+});
+```
+
 Needs also say what belongs together. If `solution` needs `problem`, then for another problem they have to give another
 solution, in new words. Nothing outlives the values it was made from.
 
@@ -202,7 +214,8 @@ const cancel = act("cancel a visit", {
 - `changes` names the lookups that are out of date afterwards. Without it, all of them are looked up again, except
   secret ones. If the act used a choice from one of them, that choice is gone as well: whoever has cancelled a visit has
   to say which one to cancel next. An act that comes before the main one, such as a deposit before a rental, should not
-  take their choice away. Give it `changes: []`, or name only what it does change.
+  take their choice away. Give it `changes: []`, or name only what it does change. A `given` need not be in it: when your
+  application supplies another value after the act, like the new balance, the act stays done.
 - `tries` and `limit` work as for a lookup.
 
 If an act throws, or takes longer than `limit`, nobody knows whether it happened. The engine does not start it again in
@@ -322,7 +335,9 @@ matters: an act waits for a yes to a question that was *heard*, and a notice cou
   that is being asked now, or null. On a phone, `talk.press(true)` is a key for whatever is being asked, also while it is
   still being read out.
 - `talk.tell("customer", value)` supplies a `given` fact, also in the middle of a conversation. Those that you know at
-  the start go into the option `given`.
+  the start go into the option `given`. The model hears of it at once if it is about something that they want.
+- A conversation is with one person. When somebody else signs in, begin a new one: this one has heard what the first
+  person said, and counts what was done for them as done.
 - `today` is what the agent believes the date and time to be. Without it, it is the clock of your server.
 - `talk.end()` is for when they are gone. An act that is under way may finish.
 - `onStep` sees every event with the new state, for logs and live views. The state holds secrets, so be careful where it
@@ -394,7 +409,8 @@ Each of the two uses the official SDK of its provider, which you install yoursel
 is cached. If a safety check declines a request, the API tries another model within the same call, though [not for every
 model](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) and every
 kind of request. Where that does not help, `fallback` is said, and the conversation goes on without the words that were
-declined. Claude Opus 5.6 needs an organization with 30-day data retention; name another model if yours has none.
+declined. Claude Opus 5.6 needs an organization with 30-day data retention; name another model of the Claude 5 family if
+yours has none. Some older models do not accept these settings.
 
 `openai()` leaves out what a model thinks in front of its answer between `<think>` tags, as some open models do. If yours
 shows its thoughts in another way, turn that off with your provider, or they are read aloud.

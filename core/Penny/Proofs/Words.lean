@@ -410,6 +410,7 @@ def Note.remarks (n : Note) (fact : String) : List String :=
 def wantRemarks (want : String) : List String :=
   [ "They cannot ask for " ++ want ++ ".",
     want ++ " is being done already.",
+    want ++ " is done already. Leave it, or ask them first if they want it once more.",
     want ++ " is done already, with the same values." ]
 
 /-- What can be said about a what-if. -/

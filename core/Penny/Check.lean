@@ -56,8 +56,10 @@ def lineProblems (a : Agent) (f : Fact) (what : String) (line : Line) (more : Li
         || f.allNeeds.any fun group =>
             !group.isEmpty && group.all fun way => way.any fun n => facts.contains n.fact
       let label := "{" ++ " or ".intercalate facts ++ "}"
-      (if sure then []
-        else ["the " ++ what ++ " of " ++ f.name ++ " uses " ++ label ++ ", which it does not need"])
+      let why := if facts.any (f.needed.contains ·) then
+          ", which it may have to do without. Use the name of the either: it stands for whichever of its facts hold"
+        else ", which it does not need"
+      (if sure then [] else ["the " ++ what ++ " of " ++ f.name ++ " uses " ++ label ++ why])
       ++ facts.filterMap fun fact =>
           match a.find fact with
           | some g =>
@@ -85,7 +87,9 @@ def consentProblems (a : Agent) (f : Fact) (line : Line) : List String :=
     | none => none
     | some g =>
       if !g.open || g.secret || (Line.facts line).contains fact then none
-      else some (f.name ++ " asks for a yes without mentioning {" ++ fact ++ "}")
+      else some (f.name ++ " asks for a yes without mentioning {" ++ fact ++ "}"
+        ++ if f.allNeeds.any fun group => 1 < group.length && group.any fun way => way.any fun n => n.fact == fact then
+            ". Use the name of its either in the line" else "")
 
 /-- The yes has to be about everything that the work is done with. -/
 def coverProblems (a : Agent) (f : Fact) : List String :=

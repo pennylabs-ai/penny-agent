@@ -81,12 +81,13 @@ with it.
 the second time. Every prompt and every word that is said has to be the same.
 
 **That finished work is not done again unasked.** It is proved that an act is not started again before its last start
-was answered. After a "done", the model may note once more that they want it, or an act in `always` may have its values
-looked up again. That neither does the work a second time is tested.
+was answered. After a "done", the model may note once more that they want it, an act in `always` may have its values
+looked up again, or your application may supply another value because of what was done. That none of this does the work a
+second time is tested.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
 own. A third random test plays 300 conversations with somebody who wants a table and answers what they are asked, while
-now and then the voice drops out, they cough, or a call fails. The model in it is a program that does what a good one
+now and then the voice drops out, they cough, or a call fails, and while the application reports what the work has changed. The model in it is a program that does what a good one
 would. Everybody has to get an answer to everything they ask, and the table if they say yes, without long silences and
 without hearing the same thing over and over. This shows what the engine does. It does not show how well a real model
 plays its part.

@@ -45,7 +45,9 @@ theorem want_changes (shown : List String) (new : Bool) (w : String) (s : State)
           · exact .refl s
           · split
             · exact refuse_changes _ s
-            · exact .then_ (.then_ (forget_changes [w] s) (.same {})) (retry_changes _ _)
+            · split
+              · exact refuse_changes _ s
+              · exact .then_ (.then_ (forget_changes [w] s) (.same {})) (retry_changes _ _)
 
 theorem want_same (shown : List String) (new : Bool) (w : String) (s : State) :
     (want a shown new w s).thought = s.thought := by
@@ -147,6 +149,7 @@ theorem proceed_changes (s : State) : Changes a e 0 s (proceed a now s) := by
     exact free.1
   dsimp only
   generalize (t.muted || t.reading == some .yes) = muted
+  generalize (if (t.reading == some .yes && t.question.isSome) = true then _ else _ : Option String) = agreed
   -- First how their reply was read, and then what is left of the thought.
   have judged : Changes a e 0 s
       { (t.question.map fun q => judge a now q (t.reading.getD .other) s).getD s with
@@ -158,7 +161,7 @@ theorem proceed_changes (s : State) : Changes a e 0 s (proceed a now s) := by
   refine .then_ judged ?_
   generalize (t.question.map fun q => judge a now q (t.reading.getD .other) s).getD s = v
   refine .then_ (.one (.mind _ { t with question := none }
-    { t with question := none, words := "", muted := muted } rfl rfl
+    { t with question := none, words := "", muted := muted, agreed := agreed } rfl rfl
     (.inr rfl) rfl (.inl rfl) (.inl ⟨rfl, rfl⟩))) ?_
   dsimp only
   have voiced : ∀ w : State, Changes a e 0 w (if muted = true then w else voice t.id t.words w)
@@ -168,7 +171,7 @@ theorem proceed_changes (s : State) : Changes a e 0 s (proceed a now s) := by
     · exact ⟨.refl w, rfl⟩
     · exact ⟨voice_changes t.id t.words w, voice_same t.id t.words w⟩
   refine .then_ (voiced _).1 ?_
-  let next : Thought := { t with question := none, words := "", muted := muted }
+  let next : Thought := { t with question := none, words := "", muted := muted, agreed := agreed }
   have thinking := (voiced { v with thought := some next }).2
   dsimp only at thinking
   generalize (if muted = true then _ else _ : State) = w at thinking ⊢
@@ -704,14 +707,14 @@ theorem finish_changes (f : Fact) (w : Work) (r : Run) (value : Value) (s v : St
   unfold finish
   dsimp only
   generalize (w.changes.getD a.visible) = old
-  generalize (undisturbed (r.roots.filter _) v.known && !r.again) = same
+  generalize (undisturbed _ v.known && !r.again) = same
   generalize (List.map (fun g => g.name) (a.facts.filter _)) = chosen
   have learned : Changes a (.ran r.id (.ok value)) 0 s
       { s with
         known :=
           if same = true then
-            learn v.known { fact := f.name, value := value, trust := .verified, inputs := r.roots,
-                            since := now, firm := true }
+            learn v.known { fact := f.name, value := value, trust := .verified,
+                            inputs := unsupplied a r.roots, since := now, firm := true }
           else v.known } := by
     rw [known]
     split
@@ -787,12 +790,16 @@ theorem onLost_changes (call : Nat) (declined : Bool) (s : State) :
   unfold onLost
   split
   · exact .refl s
+  split
+  · exact .refl s
   dsimp only
   generalize (declined && _ : Bool) = final
-  generalize (if final = true then max 2 _ else _ : Nat) = lost
+  generalize (if final = true then _ else _ + 1 : Nat) = lost
   generalize (if (!final) = true then _ else _ : List Nat) = hidden
   refine .then_ (dropThought_changes s) (.then_ (t := { dropThought s with
     lost := lost, hidden := hidden }) (.same {}) ?_)
+  split
+  · exact .same {}
   split
   · exact .same {}
   · refine .then_ (.then_ (speak_changes a.fallback _)
@@ -811,7 +818,15 @@ theorem onTold_changes (fact : String) (value : Option Value) (s : State) :
   subst name
   split
   · rename_i v how
-    exact .then_ (.one (.learn s _ (.given f found how rfl rfl rfl))) (.same {})
+    refine .then_ (.one (.learn s
+      { fact := f.name, value := v, trust := .verified, since := now }
+      (.given f found how rfl rfl rfl))) ?_
+    dsimp only
+    split
+    · exact .refl _
+    split
+    · exact .same {}
+    · exact .same {}
   · exact forget_changes _ s
   · exact .refl s
 

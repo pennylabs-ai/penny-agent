@@ -71,7 +71,7 @@ a tool: providers may shorten or hide what a model writes before it calls one. -
 def Agent.noting (a : Agent) : List String :=
   (if a.notable.isEmpty then [] else
     ["\"facts\": what they told you, picked or corrected in their last message. A list of {\"fact\": its name, \"value\": text, \"quote\": their own words for it, copied exactly, or \"\" if you worked it out yourself}."])
-  ++ ["\"asked\": the names of the facts that you have just asked them for. A list."]
+  ++ ["\"asked\": the names of the facts that you ask them for in this answer, also if you ask back about one that you know. A list."]
   ++ (if a.can.isEmpty then [] else
     ["\"want\": the names of what they ask for. A list. Leave out what is listed as what they want already, unless they ask for it again now: to have it first, tried again, or done once more.",
      "\"drop\": the names of what they no longer want. A list."])
@@ -88,7 +88,7 @@ def writing : String :=
 def workings (a : Agent) : List String :=
   ["You talk and take notes. An engine reads your notes, looks things up, does the work and reports back.",
    "Note only what the person really said, each with their own words as the quote.",
-   "When you ask them for a fact, list it under asked.",
+   "When you ask them for a fact, or ask back about one, list it under asked.",
    "Never say that something is done, booked, changed or found unless it is listed under Done or Known.",
    "The engine asks for confirmation in its own words and announces results. Never do that yourself.",
    if a.human then "If they want a person, or you cannot help, say that you will get someone, and set human in your note."

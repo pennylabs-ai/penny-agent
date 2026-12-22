@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type * as core from "../src/core.ts";
 import {
-  act, agent, ask, choices, type Chunk, Conversation, know, lookup, no, number, pick, type Request, Voice,
+  act, agent, ask, choices, type Chunk, Conversation, given, know, lookup, no, number, pick, type Request, Voice,
 } from "../src/index.ts";
 import { random } from "./random.ts";
 import { FakeClock } from "./stage.ts";
@@ -242,10 +242,16 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
       return `${guests * 11} dollars`;
     },
   });
+  // What work changes in the application, which says so during that work or some time after it.
+  const seats = given<number>("how many seats are free");
+  const lines = given<number>("how many lines the log has");
+  const tells = (fact: string, value: number) => void clock.at(clock.now() + r.below(3000), () => talk.tell(fact, value));
+  let written = 0;
   const book = act("book a table", {
-    needs: { guests, time, price }, confirm: "A table for {guests} at {time} for {price}. Shall I book it?",
+    needs: { guests, time, price, seats }, confirm: "A table for {guests} at {time} for {price}. Shall I book it?",
     changes: [], // Or else the list would be out of date, and the text behind it locked again.
-    do: ({ guests, time }) => {
+    do: ({ guests, time, seats }) => {
+      tells("seats", seats - guests);
       if (booked || yes !== table(guests, time)) fail(`it books ${guests} at ${time} without a yes to that`);
       booked = true;
       return work("it books", r.below(2000), () => true);
@@ -253,11 +259,12 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     done: "Booked for {guests} at {time}.",
   });
   const log = act("log it", {
-    needs: { tables }, confirm: false, changes: [], do: () => work("it logs", r.below(2000), () => true),
+    needs: { tables, lines }, confirm: false, changes: [],
+    do: () => (tells("lines", ++written), work("it logs", r.below(2000), () => true)),
   });
+  const always = r.one([{ log }, { tables }, { log, tables }]);
   const spec = agent({
-    role: "x", opening: "Hello there.", fillers: FILLERS, pace: { quiet },
-    can: { book }, always: r.one([{ log }, { tables }, { log, tables }]),
+    role: "x", opening: "Hello there.", fillers: FILLERS, pace: { quiet }, can: { book }, always,
     ...(dogs && { knows: { dogs: know("whether dogs may come", DOGS, { needs: { tables } }) } }),
   });
   const voice = new Voice({ speak }, { leave: () => (left = true) });
@@ -268,7 +275,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   };
   const talk: Conversation = voice.attach(new Conversation(spec, {
     model: { reply, read }, output: speech ? voice : { say, hush() {}, leave: () => (left = true) },
-    clock, id: "test", today: "today",
+    clock, id: "test", today: "today", given: { seats: 100, ...("log" in always && { lines: 0 }) },
     onError: (error) => void (String(error).includes("planned") || fail(String((error as Error).stack))),
     onStep: ({ event }, state) => {
       if (seeds.length === 1 && event.kind !== "tick") note(`      ${JSON.stringify(event).slice(0, 150)}`);

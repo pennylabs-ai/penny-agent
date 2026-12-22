@@ -24,9 +24,8 @@ structure Known where
   trust : Trust
   inputs : List Input := []
   since : Time
-  /-- Something that was done. Its `inputs` are what the person or the application gave for it. It
-  stays done when one of them is forgotten, and no longer counts when one has become something
-  else. -/
+  /-- Something that was done. Its `inputs` are what the person gave for it. It stays done when one of
+  them is forgotten, and no longer counts when one has become something else. -/
   firm : Bool := false
   /-- Work that changed something has put it out of date. It no longer counts. -/
   spent : Bool := false
@@ -200,6 +199,8 @@ structure Thought where
   /-- What is still to come is not spoken: they said yes, and the engine goes ahead, or it broke off
   and would have a hole in it. -/
   muted : Bool := false
+  /-- The question that they said yes to. -/
+  agreed : Option String := none
   /-- What it was told is missing, and what it says it asked for. -/
   shown : List String := []
   asked : List String := []
@@ -325,6 +326,10 @@ structure State where
   quiet : Option Time := none
   /-- They asked for a moment, so we leave them more time. -/
   patient : Bool := false
+  /-- The model has asked them back about something that we know. Until they answer (2) we ask for no
+  yes, because their answer could be taken for one. In the turn after that (1) it cannot put us off
+  again, or a model that always lists something would keep us from ever asking. -/
+  recheck : Nat := 0
   nudged : Nat := 0
   /-- They have been silent for so long that we should check in. -/
   lull : Bool := false
@@ -436,6 +441,11 @@ def Need.metBy (n : Need) (inputs : List Input) : Bool :=
 /-- `inputs` alone are enough for everything that `f` needs. -/
 def Fact.metBy (f : Fact) (inputs : List Input) : Bool :=
   f.allNeeds.all fun group => group.any fun way => way.all fun n => n.metBy inputs
+
+/-- Without what the application supplied. That may become something else because of the very work that
+was done with it, like a balance after a payment. -/
+def unsupplied (a : Agent) (inputs : List Input) : List Input :=
+  inputs.filter fun i => !((a.find i.fact).map fun f => f.supplied).getD false
 
 /-- Leaves out what they have not said yes to, if there is a yes among the inputs: another way to meet
 a need may have turned up since we asked. -/

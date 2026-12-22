@@ -502,6 +502,20 @@ structure Between (a : Agent) (log : List Entry) (s : State) : Prop where
   heeds : s.over = true ∨ Heeds a log s
   past : Past (UpToDate a) log
 
+/-- What the application supplies is written down as it is, whatever else comes of it. -/
+theorem onTold_known {now : Time} {fact : String} {f : Fact} (find : a.find fact = some f)
+    (how : f.how = .given) (v : Value) (s : State) :
+    (onTold a now fact (some v) s).known
+        = learn s.known { fact := f.name, value := v, trust := .verified, since := now }
+      ∧ (onTold a now fact (some v) s).out = s.out := by
+  unfold onTold
+  rw [find]
+  dsimp only
+  rw [how]
+  dsimp only
+  repeat' split
+  all_goals exact ⟨rfl, rfl⟩
+
 theorem step_between (ok : Checked a) {now : Time} {e : Event} {log : List Entry} {s : State}
     (h : Between a log s) : Between a (during log e (step a now e s)) (step a now e s) := by
   have held : Holds a (during log e (step a now e s)) (step a now e s) := by
@@ -543,29 +557,30 @@ theorem step_between (ok : Checked a) {now : Time} {e : Event} {log : List Entry
         rw [← fact, ← value]
         exact heeds x (List.mem_filter.mp hx).1 (by rw [fact]; exact supplied)
       dsimp only [u] at hk
-      unfold absorb onTold at hk
-      dsimp only at hk
-      rw [find] at hk
+      unfold absorb at hk
       dsimp only at hk
       cases value with
       | some v =>
-        rw [how] at hk
+        rw [(onTold_known find how v _).1] at hk
         rcases learn_mem hk with rfl | hk
         · simp [name]
         · rw [ite_eq_right (by simpa [name] using Ne.symm hk.2)]
           exact old k hk.1 rfl rfl
       | none =>
+        unfold onTold at hk
+        rw [find] at hk
+        dsimp only at hk
         rw [how] at hk
         have other := (forget_mem hk).2
         rw [ite_eq_right (by rw [name] at other; simpa using Ne.symm (by simpa using other))]
         exact old k (forget_mem hk).1 rfl rfl
     · have out : u.out = [] := by
         dsimp only [u]
-        unfold absorb onTold
+        unfold absorb
         dsimp only
-        rw [find]
-        dsimp only
-        cases value <;> rw [how] <;> rfl
+        cases value with
+        | some v => rw [(onTold_known find how v _).2]; rfl
+        | none => unfold onTold; rw [find]; dsimp only; rw [how]; rfl
       rw [during_first out]; exact past
   · refine changes_mid ok (.trans took.2 later) ⟨ready, fun k hk supplied => ?_, ?_⟩
     · rw [lastTold_snoc]

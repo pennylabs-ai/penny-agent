@@ -173,6 +173,10 @@ test("mistakes are explained in the author's own terms", () => {
     "- the confirm line of pay uses {amout}, which it does not need",
     "- pay asks for a yes without mentioning {amount}",
   ].join("\n"));
+  const contact = { contact: either({ email: ask("their email") }, { phone: ask("their phone number") }) };
+  assert.equal(starts(pay("Pay with {contact}?", contact)), "it starts");
+  assert.match(starts(pay("Pay with {email}?", contact)), /uses \{email\}, which it may have to do without\. Use the name of the either/);
+  assert.match(starts(pay("Pay?", contact)), /without mentioning \{phone\}\. Use the name of its either in the line/);
   assert.equal(starts(pay("Pay {amount}?", { amount, pin })), "it starts", "a secret need not be read out");
   assert.equal(starts(pay("Pay {amount} with {pin}?", { amount, pin })), "- the confirm line of pay says {pin}, which is secret");
   assert.equal(starts(() => agent({ role: "x", can: { amount, sum: amount } })), '- "the amount" is called both amount and sum; use one name');

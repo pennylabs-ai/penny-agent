@@ -34,15 +34,49 @@ test("a correction counts even if the model asks back before it takes it down", 
   const { paid, pay } = payment();
   const stage = await play({ role: "x", can: { pay } }, [
     { note: { want: "pay", facts: [fact("amount", "5")] } },
-    { say: "Fifty, do you mean?" },
+    { say: "Fifty, do you mean?", note: { asked: ["amount"] } },
     { say: "Fifty, then.", note: { facts: [fact("amount", "50")] } },
-  ]);
+  ], { read: ({ reply }) => (/^(yes|exactly)/i.test(reply) ? "yes" : "other") });
   await stage.says("Pay 5");
   await stage.says("Hm, it says 50 here");
+  // Our own question about the 5 does not follow that, or else they would say yes to the wrong one.
+  assert.equal(stage.reply, "Fifty, do you mean?");
   await stage.says("Exactly");
+  assert.deepEqual(paid, []);
   assert.equal(stage.reply, "Fifty, then. Pay 50 dollars?");
   await stage.says("yes");
   assert.deepEqual(paid, [50]);
+});
+
+test("if the model asks back about what it takes down, our question is about the same", async () => {
+  const { paid, pay } = payment();
+  const stage = await play({ role: "x", can: { pay } }, [
+    { note: { want: "pay", facts: [fact("amount", "5")] } },
+    { say: "Fifty, then?", note: { facts: [fact("amount", "50")], asked: ["amount"] } },
+  ]);
+  await stage.says("Pay 5");
+  await stage.says("Sorry, 50");
+  assert.equal(stage.reply, "Fifty, then? Pay 50 dollars?");
+  await stage.says("yes");
+  assert.deepEqual(paid, [50]);
+});
+
+test("a model that always says that it has asked cannot put off our question for ever", async () => {
+  const { paid, pay } = payment();
+  const asked = { asked: ["amount"] };
+  const stage = await play({ role: "x", can: { pay } }, [
+    { say: "Sure.", note: { want: "pay", facts: [fact("amount", "5")], ...asked } },
+    { say: "Five, was it?", note: asked }, { say: "Good.", note: asked }, { say: "Good.", note: asked },
+  ]);
+  await stage.says("Pay 5");
+  // It took that down in the same breath, so both questions are about the same.
+  assert.equal(stage.reply, "Sure. Pay 5 dollars?");
+  await stage.says("What was that?");
+  assert.equal(stage.reply, "Five, was it?");
+  await stage.says("Right");
+  assert.equal(stage.reply, "Good. Pay 5 dollars?");
+  await stage.says("yes");
+  assert.deepEqual(paid, [5]);
 });
 
 test("words from before a value was noted do not change it, and no yes is asked for until that is clear", async () => {
@@ -169,6 +203,70 @@ test("what the application says while the work is being done is no reason to do 
   }
 });
 
+test("what the application says after the work is no reason to do it again, whoever needs it", async () => {
+  for (const wait of [0, 100]) {
+    let deposits = 0, rents = 0, logs = 0;
+    const balance = given("the balance");
+    const visits = given<number>("how often they have called");
+    let stage: Stage;
+    const tell = (name: string, value: unknown) => void stage.clock.at(stage.clock.now() + wait, () => stage.talk.tell(name, value));
+    const deposit = act("take a deposit", {
+      needs: { balance }, confirm: "Take a deposit?", done: "Taken.", changes: [], do: () => tell("balance", `${100 - ++deposits}`),
+    });
+    const rent = act("rent a car", {
+      needs: { car: ask("which car"), deposit }, confirm: "Rent the {car}?", done: "Rented.", do: () => void rents++,
+    });
+    const log = act("count the call", { needs: { visits }, confirm: false, do: () => tell("visits", ++logs) });
+    stage = await play({ role: "x", can: { rent }, always: { log } }, [{ note: { want: "rent", facts: [fact("car", "van")] } }], {
+      given: { balance: "100", visits: 0 },
+    });
+    await stage.says("Rent the van", 1000);
+    assert.equal(stage.reply, "Take a deposit?");
+    await stage.says("yes", 1000);
+    assert.equal(stage.reply, "Taken. Rent the van?");
+    await stage.says("yes", 5000);
+    assert.equal(stage.reply, "Rented.");
+    assert.deepEqual([deposits, rents, logs], [1, 1, 1]);
+  }
+});
+
+test("a model that notes the same wish over and over does not get the work done twice", async () => {
+  for (const confirm of ["Top it up?", false] as const) {
+    let done = 0;
+    let stage: Stage;
+    const top = act("top up by 10", {
+      needs: { balance: given("the balance") }, confirm, done: "Topped up.", do: () => void stage.talk.tell("balance", `${++done * 10}`),
+    });
+    stage = await play({ role: "x", can: { top } }, Array.from({ length: 30 }, () => ({ say: "", note: { want: "top" } })), { given: { balance: "0" } });
+    await stage.says("Top it up", 100);
+    if (confirm) await stage.says("yes", 100);
+    await stage.pass(5000);
+    assert.equal(done, 1);
+    assert.equal(stage.reply, "Topped up.");
+    assert.ok(stage.model.requests.some((r) => /top is done already\. Leave it, or ask them first if they want it once more/.test(r.prompt.situation)));
+  }
+});
+
+test("with a yes they can ask for something else on their list", async () => {
+  const { paid, pay } = payment();
+  let cards = 0;
+  const card = act("send a new card", { confirm: "Send a card?", done: "Sent.", do: () => (++cards === 1 ? no("the system is down") : undefined) });
+  const stage = await play({ role: "x", can: { pay, card } }, [
+    { note: { want: "card" } }, { say: "" }, { say: "The system is down." },
+    { say: "Sure.", note: { want: "pay", facts: [fact("amount", "5")] } },
+    // The first is what they said yes to, and the second is new.
+    { say: "Of course.", note: { want: ["pay", "card"] } },
+  ]);
+  await stage.says("I need a new card");
+  await stage.says("yes");
+  await stage.says("Then pay 5");
+  await stage.says("Yes, and try the card again");
+  assert.equal(stage.reply, "Paid 5. Send a card?");
+  await stage.says("yes");
+  assert.equal(stage.reply, "Sent.");
+  assert.deepEqual([paid, cards], [[5], 2]);
+});
+
 test("what they said before it was tried is no wish to have it tried again", async () => {
   let lookups = 0;
   const parcel = lookup("where the parcel is", { needs: { customer: given("the customer") }, do: () => (lookups++, undefined) });
@@ -288,6 +386,44 @@ test("once the application supplies what they needed a moment for, the question 
   assert.match(stage.reply, /Pay it\?/);
 });
 
+test("a moment is a moment, whatever else the application says meanwhile", async () => {
+  const needs = { balance: given("the balance") };
+  const pay = act("pay", { needs, confirm: "Pay it?", do: () => {} });
+  const queue = lookup("the queue", { needs: { place: given("their place in the queue") }, do: () => 1 });
+  const stage = await play({ role: "x", can: { pay, queue }, pace: chatPace }, [
+    { note: { want: "pay" } }, { say: "Take your time.", note: { wait: true } },
+  ], { given: { balance: "5", place: "3" } });
+  await stage.says("I want to pay");
+  await stage.says("One moment, I have to ask my wife", 5000);
+  const calls = stage.model.requests.length;
+  stage.talk.tell("place", "2");
+  await stage.pass(5000);
+  assert.equal(stage.model.requests.length, calls, "it has nothing to do with what they want");
+  stage.talk.tell("balance", "6");
+  await stage.pass(5000);
+  assert.equal(stage.model.requests.length, calls + 1);
+  assert.equal(stage.reply, "Take your time.");
+});
+
+test("a value that changes all the time does not keep the model busy for ever, but what they wait for gets through", async () => {
+  const bill = lookup("the bill", {
+    needs: { balance: given("the balance"), customer: given("the customer, who has to sign in") }, do: () => "5 dollars",
+  });
+  const signedIn = ({ prompt }: Request): Line => ({ say: prompt.situation.includes("bill: 5 dollars") ? "It is 5 dollars." : "" });
+  const stage = await play({ role: "x", can: { bill } }, [
+    { say: "Please sign in.", note: { want: "bill", asked: ["customer"] } }, ...Array.from({ length: 20 }, () => signedIn),
+  ], { given: { balance: "0" } });
+  await stage.says("What is on my bill?");
+  for (let i = 1; i <= 50; i++) {
+    stage.talk.tell("balance", `${i}`);
+    await stage.pass(100);
+  }
+  assert.equal(stage.model.requests.length, 8);
+  stage.talk.tell("customer", "c1");
+  await stage.pass(100);
+  assert.equal(stage.reply, "Please sign in. It is 5 dollars.");
+});
+
 test("what they agree to is done even if they want a person in the same breath", async () => {
   for (const [first, second] of [[0, 100], [100, 0]] as const) {
     const { paid, pay } = payment();
@@ -362,6 +498,39 @@ test("what the model declines to answer is not shown to it again", async () => {
   assert.equal(stage.reply, "Sure. Pay 5 dollars?");
   await stage.says("yes");
   assert.deepEqual(paid, [5]);
+});
+
+test("a yes that has been read counts, even if the model declines to answer or fails", async () => {
+  for (const line of [{ decline: true }, { fail: true }] as const) {
+    const amount = ask("the amount", { as: number });
+    const pay = act("pay", {
+      needs: { amount }, confirm: "Pay {amount}?", wait: "Paying.", done: "Paid.", do: () => stage.clock.sleep(1000),
+    });
+    const stage: Stage = await play({ role: "x", can: { pay } }, [
+      { note: { want: "pay", facts: [fact("amount", "5")] } }, { after: 300, ...line },
+    ]);
+    await stage.says("Pay 5");
+    await stage.says("yes", 5000);
+    assert.equal(stage.reply, "Paying. Paid.");
+  }
+});
+
+test("a message that is declined does not count as a failure of the model", async () => {
+  const stage = await play({ role: "x", human: true }, [
+    { decline: true }, { fail: true }, { say: "Hello." }, { decline: true }, { decline: true }, { decline: true }, { decline: true },
+  ]);
+  await stage.says("Something terrible");
+  assert.equal(stage.reply, "Sorry, I missed that. Could you say it again?");
+  await stage.says("Hi");
+  // A failure is made up for by a second call, as ever.
+  assert.equal(stage.reply, "Hello.");
+  for (const _ of [1, 2, 3]) {
+    await stage.says("Something terrible");
+    assert.equal(stage.reply, "Sorry, I missed that. Could you say it again?");
+    assert.equal(stage.state.over, false);
+  }
+  await stage.says("Something terrible");
+  assert.equal(stage.state.over, true, "a person takes over");
 });
 
 test("if the model declines a guess at what they are saying, that is not held against them", async () => {

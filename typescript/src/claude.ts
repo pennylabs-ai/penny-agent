@@ -5,7 +5,7 @@ import { chunksOf, Declined, type Model, readingOf, readingPrompt, turnsOf } fro
 type Params = Anthropic.Beta.MessageCreateParamsStreaming;
 
 export interface ClaudeOptions {
-  /** `claude-opus-5-6`, unless you name another. */
+  /** `claude-opus-5-6`, unless you name another. It has to accept `effort`, which some older ones do not. */
   readonly model?: string;
   /** How much it thinks before it speaks. Low by default, because people are waiting. */
   readonly effort?: "low" | "medium" | "high" | "xhigh" | "max";
