@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeOffice, makeSeller } from "../examples/sales.ts";
-import { makeCourse, makeTutor } from "../examples/tutor.ts";
+import { makeOffice, makeSeller } from "../examples/19-sales/agent.ts";
+import { makeCourse, makeTutor } from "../examples/18-tutor/agent.ts";
 import { act, agent, ask, lookup, no, replay } from "../src/index.ts";
 import { Stage } from "./stage.ts";
 
@@ -96,6 +96,24 @@ test("tutor: the method unlocks after two real tries, for that problem only", as
   assert.equal(stage.talk.known.some((k) => k.fact === "solution"), false);
 });
 
+test("tutor: finishing the lesson counts no try twice, and opens nothing", async () => {
+  const course = makeCourse();
+  const stage = new Stage(makeTutor(course), {
+    read: () => "yes",
+    script: [
+      { say: "Let me look.", note: { facts: [fact("problem", "3x + 5 = 20", "first one"), fact("solution", "4", "4")] } },
+      { say: "Not quite." }, { say: "Sure.", note: { want: "finish" } }, ...Array(4).fill({ say: "Bye!" }),
+    ],
+  });
+  await stage.begin();
+  await stage.says("The first one. Is it 4?");
+  await stage.says("I want to stop for today");
+  await stage.says("Yes");
+  assert.equal(course.finished, true);
+  assert.equal(course.tries.length, 1);
+  assert.ok(stage.model.requests.every(({ prompt }) => !prompt.situation.includes("one step at a time")));
+});
+
 const paying = (run: () => unknown) => {
   const amount = ask("the amount");
   return agent({
@@ -116,7 +134,7 @@ test("work with an unknown outcome is never repeated", async () => {
   await stage.says("yes");
   await stage.says("Pay 20 then");
   assert.equal(calls, 1);
-  assert.match(stage.model.requests.at(-1)!.prompt.situation, /cannot tell whether it went through/);
+  assert.match(stage.model.requests.at(-1)!.prompt.situation, /nobody can tell whether it was done/);
   assert.equal(stage.errors.length, 1);
 });
 

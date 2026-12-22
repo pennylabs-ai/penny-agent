@@ -134,7 +134,7 @@ interface Work<N extends Needs, T> {
   readonly needs?: N;
   /** Tells the model that it is known, but not what it is. */
   readonly secret?: boolean;
-  /** Your code. Call `no("…")` if the answer is no. */
+  /** Your code. It can be async: the conversation goes on while it works. Call `no("…")` if the answer is no. */
   do(values: Values<N>, call: Call): May<T | void | null | undefined>;
   /** How the result is said aloud and shown to the model. */
   readonly text?: (value: NoInfer<T>) => string;

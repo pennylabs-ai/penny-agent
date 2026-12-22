@@ -553,7 +553,7 @@ test("a line for the wait is only said to somebody who has heard nothing yet", a
     return stage.reply;
   };
   assert.equal(await run("", 0), "Ordering. Here it is.");
-  assert.equal(await run("", 5000), "One moment. Here it is.");
+  assert.equal(await run("", 5000), "Let me see. Here it is.");
   assert.equal(await run("", 0, false), "Ordering. Here it is.");
   assert.equal(await run("Sure.", 0, false), "Sure. Here it is.");
 });
@@ -692,7 +692,7 @@ test("a filler is no answer: whoever got nothing else is not left waiting", asyn
   ]);
   await stage.says("Find my record");
   await stage.says("It is 555 0100", 60_000);
-  assert.equal(stage.reply, "One moment. And your birthday?");
+  assert.equal(stage.reply, "Let me see. And your birthday?");
 });
 
 test("an answer that was cut off is given again, even if we learn of that only when the model is at work", async () => {

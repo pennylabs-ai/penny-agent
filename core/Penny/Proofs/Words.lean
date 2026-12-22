@@ -384,7 +384,8 @@ theorem stops_talking (events : List (Time × Event)) (now : Time)
     have : audible (dropThought (expire a now { s with out := [] })) = true := by
       unfold dropThought abandon
       rw [reopen_same]
-      split <;> simpa [audible, expire] using playing
+      dsimp only
+      split <;> split <;> simpa [audible, expire] using playing
     simp [absorb, this]
   have late := changes_out (overdue_changes (a := a) (now := now) (e := .speaking) _) start
   unfold step
@@ -401,10 +402,11 @@ theorem stops_talking (events : List (Time × Event)) (now : Time)
 def Note.remarks (n : Note) (fact : String) : List String :=
   [ "You cannot note " ++ fact ++ ".",
     "It is too early for " ++ fact ++ ".",
-    n.value.text ++ " is not one of the choices for " ++ fact ++ ".",
+    n.value.text ++ " is not one of the choices for " ++ fact ++ ". Copy one as it is listed.",
     "That is too old to change " ++ fact ++ ". Quote what they have said since, or ask them.",
     "\"" ++ n.quote ++ "\" is too old for " ++ fact ++ ". They have to say it again.",
-    "They did not say \"" ++ n.quote ++ "\" for " ++ fact ++ "." ]
+    "They did not say \"" ++ n.quote ++ "\" for " ++ fact ++ ".",
+    "The quote for " ++ fact ++ " is missing. Copy what they said for it." ]
 
 /-- What can be said about a wish. -/
 def wantRemarks (want : String) : List String :=
@@ -431,6 +433,7 @@ def remarks (a : Agent) (notes : Notes) : List String :=
   notes.faults
     ++ a.remarks notes.facts
     ++ notes.want.flatMap wantRemarks
+    ++ [tooEarly]
     ++ notes.suppose.flatMap fun x => x.remarks ++ a.remarks x.given
 
 /-- From `s` to `t` only some of these lines were added to what the model has to correct. -/
@@ -550,6 +553,11 @@ theorem hold_refused (new : Bool) (back : List Input) (s : State) :
   repeat' split
   all_goals rfl
 
+theorem seek_refused (notes : Notes) (s : State) : (seek a notes s).refused = s.refused := by
+  unfold seek
+  split
+  all_goals rfl
+
 theorem honour_adds {lines : List String} (s : State) : Adds lines s (honour a now s) := by
   refine .none ?_
   unfold honour
@@ -573,6 +581,13 @@ theorem honour_adds {lines : List String} (s : State) : Adds lines s (honour a n
       · cases hm
     · cases hm
 
+theorem part_adds (notes : Notes) (new asked : Bool) (s : State) : Adds [tooEarly] s (part a notes new asked s) := by
+  unfold part
+  repeat' split
+  · exact .none rfl
+  · exact .one (by simp)
+  · exact .none rfl
+
 /-- **What is known does not get into what the model is told about its mistakes.** Every line that is
 added when notes are taken is one of the `remarks`, and those are made without the state. So a secret
 that the engine knows cannot reach the model that way. -/
@@ -584,12 +599,12 @@ theorem mistakes_kept (seen : Thought) (notes : Notes) (s : State) :
   have facts : ∀ s, Adds (remarks a notes) s (takeAll a now notes.facts s) := by
     refine fun s => (takeAll_adds notes.facts s).wider fun line hl => ?_
     simp only [remarks, List.mem_append]
-    exact .inl (.inl (.inr hl))
+    exact .inl (.inl (.inl (.inr hl)))
   have wants : ∀ new p s, Adds (remarks a notes) s
       ((notes.want.filter p).reverse.foldl (fun s w => want a seen.wants new w s) s) := by
     refine fun new p s => .foldl fun s w hw => (want_adds seen.wants new w s).wider fun line hl => ?_
     simp only [remarks, List.mem_append, List.mem_flatMap]
-    exact .inl (.inr ⟨w, (List.mem_filter.mp (List.mem_reverse.mp hw)).1, hl⟩)
+    exact .inl (.inl (.inr ⟨w, (List.mem_filter.mp (List.mem_reverse.mp hw)).1, hl⟩))
   have supposed : ∀ s, Adds (remarks a notes) s (notes.suppose.foldl (suppose a now) s) := by
     refine fun s => .foldl fun s x hx => (suppose_adds x s).wider fun line hl => ?_
     simp only [remarks, List.mem_append, List.mem_flatMap]
@@ -605,14 +620,29 @@ theorem mistakes_kept (seen : Thought) (notes : Notes) (s : State) :
     · exact faults _ rfl
     · exact .then_ (faults _ rfl) (honour_adds _)
   clear start
-  have taken : ∀ p new back, Adds (remarks a notes) s (hold new back (notes.suppose.foldl (suppose a now)
-      (passOn notes.want ((notes.want.filter p).reverse.foldl (fun v w => want a seen.wants s.unread w v)
-        (takeAll a now notes.facts u))))) :=
-    fun p new back => .then_ (.then_ (.then_ (.then_ (.then_ first (facts _)) (wants s.unread p _))
-      (.none (passed _))) (supposed _)) (.none (hold_refused new back _))
+  have taken : ∀ p new back, Adds (remarks a notes) s (seek a notes (hold new back (notes.suppose.foldl
+      (suppose a now) (passOn notes.want ((notes.want.filter p).reverse.foldl
+        (fun v w => want a seen.wants s.unread w v) (takeAll a now notes.facts u)))))) :=
+    fun p new back => .then_ (.then_ (.then_ (.then_ (.then_ (.then_ first (facts _)) (wants s.unread p _))
+      (.none (passed _))) (supposed _)) (.none (hold_refused new back _))) (.none (seek_refused notes _))
+  generalize inner : seek a notes _ = w
+  have noted : Adds (remarks a notes) s w := by
+    subst inner
+    exact taken _ _ _
+  clear inner
+  generalize made : part a notes s.unread seen.parting _ = v
+  have parted : Adds (remarks a notes) s v := by
+    subst made
+    refine .then_ noted (.then_ ?_ ((part_adds notes _ _ _).wider fun line hl => ?_))
+    · exact .none rfl
+    · simp only [remarks, List.mem_append]
+      exact .inl (.inr hl)
+  clear made
   split
-  · exact .then_ (taken _ _ _) (.none (handOff_refused _ _))
-  · split <;> exact .then_ (taken _ _ _) (.none rfl)
+  · exact .then_ parted (.none (handOff_refused _ _))
+  · split
+    · exact .then_ parted (.none rfl)
+    · exact parted
 
 end
 

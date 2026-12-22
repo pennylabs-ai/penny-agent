@@ -351,7 +351,7 @@ export class Conversation {
         }
         say(sentences.end());
         if (chunk.kind === "note") {
-          this.#take({ kind: "noted", call: id, notes: notesOf(this.#agent, chunk.input, chunk.stray) });
+          this.#take({ kind: "noted", call: id, notes: notesOf(this.#agent, chunk.input, chunk.stray, this.#state.known) });
         }
       }
       if (signal.aborted) return;
@@ -426,8 +426,16 @@ const textOf = (x: unknown): string =>
   typeof x === "string" ? x : typeof x === "number" || typeof x === "boolean" ? String(x) : "";
 const isText = (x: unknown): boolean => ["string", "number", "boolean"].includes(typeof x);
 
+/** The text of the choice that the model has written down. It may have shortened it, as long as that fits only one. */
+function choiceIn(items: readonly core.Item[], written: string): string {
+  const padded = (text: string): string => ` ${plain(text)} `;
+  if (written === "" || items.some((i) => i.text === written)) return written;
+  const fitting = items.filter((i) => padded(i.text).includes(padded(written)));
+  return fitting.length === 1 ? fitting[0]!.text : written;
+}
+
 /** @internal */
-export function notesOf(agent: Agent, input: unknown, stray = false): core.Notes {
+export function notesOf(agent: Agent, input: unknown, stray = false, known: readonly core.Known[] = []): core.Notes {
   const faults: string[] = [];
   const record = isRecord(input) ? input : {};
   if (!isRecord(input)) faults.push("The note was not a JSON object.");
@@ -462,7 +470,8 @@ export function notesOf(agent: Agent, input: unknown, stray = false): core.Notes
         return [];
       }
       if (made.how !== "ask") {
-        return [{ fact, value: core.makeValue({ data: "", text: oneLine(written) }), quote }];
+        const items = made.how === "pick" ? known.find((k) => k.fact === made.list)?.value.items : undefined;
+        return [{ fact, value: core.makeValue({ data: "", text: choiceIn(items ?? [], oneLine(written)) }), quote }];
       }
       const read = made.kind.read(written);
       if (read !== undefined) {

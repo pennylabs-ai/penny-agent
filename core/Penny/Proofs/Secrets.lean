@@ -402,7 +402,10 @@ theorem secrets_kept (s : State) : brief a (s.wear d) = brief a s := by
     have shelved : shelvedLines a (s.wear d) = shelvedLines a s := by
       unfold shelvedLines; simp only [refusedLine_wear, wornLine_wear]
     have closing : closingLines a (s.wear d) = closingLines a s := by
-      unfold closingLines; simp only [missing_wear, plan_wear]; rfl
+      unfold closingLines focus
+      have same : (s.wear d).question.isNone = s.question.isNone := by
+        rw [show (s.wear d).question = s.question.map (Question.wear d) from rfl, Option.isNone_map]
+      simp only [missing_wear, plan_wear, same]; rfl
     have question : questionLines a (s.wear d) = questionLines a s := by
       unfold questionLines
       rw [show (s.wear d).question = s.question.map (Question.wear d) from rfl]
@@ -626,6 +629,16 @@ theorem asked_lock {β : Type} (g : Fact → β) (same : ∀ f, g (f.lock known)
 theorem isConfirm_lock (name : String) : (a.lock known).isConfirm name = a.isConfirm name := by
   unfold Agent.isConfirm; rw [asked_lock _ lock_confirms]
 
+theorem lock_open (f : Fact) : (f.lock known).open = f.open :=
+  lock_same Fact.open (by intro f _ how; simp [Fact.open, how]) f
+
+theorem isOpen_lock (name : String) : (a.lock known).isOpen name = a.isOpen name := by
+  unfold Agent.isOpen; rw [asked_lock _ lock_open]
+
+theorem isPick_lock (name : String) : (a.lock known).isPick name = a.isPick name := by
+  unfold Agent.isPick
+  rw [asked_lock _ fun f => lock_same Fact.isPick (by intro f _ how; simp [Fact.isPick, how]) f]
+
 theorem wantsButton_lock (name : String) : (a.lock known).wantsButton name = a.wantsButton name := by
   unfold Agent.wantsButton; rw [asked_lock _ lock_button]
 
@@ -680,6 +693,17 @@ theorem leads_lock : ∀ (fuel : Nat) (name fact : String),
     intro name fact
     unfold Agent.leads
     rw [asked_lock _ fun f => by unfold Fact.needed; rw [lock_allNeeds]]
+    simp only [ih]
+
+theorem requires_lock : ∀ (fuel : Nat) (name fact : String),
+    (a.lock known).requires fuel name fact = a.requires fuel name fact := by
+  intro fuel
+  induction fuel with
+  | zero => intro name fact; rfl
+  | succ fuel ih =>
+    intro name fact
+    unfold Agent.requires
+    rw [asked_lock _ fun f => by rw [lock_allNeeds]]
     simp only [ih]
 
 theorem depth_lock : (a.lock known).depth = a.depth := by simp [Agent.depth, Agent.lock]
@@ -745,6 +769,11 @@ theorem facts_lock {β : Type} (g : Fact → Option β) (same : ∀ f, g (f.lock
   unfold Agent.lock
   rw [List.filterMap_map, show g ∘ Fact.lock known = g from funext same]
 
+theorem takes_lock (name : String) : (a.lock known).takes name = a.takes name := by
+  unfold Agent.takes
+  simp only [depth_lock, leads_lock]
+  exact facts_lock _ fun f => by rw [lock_name, lock_open]
+
 theorem system_lock : (a.lock known).system = a.system := by
   have common : (a.lock known).common = a.common := by
     refine facts_lock _ fun f => ?_
@@ -754,7 +783,8 @@ theorem system_lock : (a.lock known).system = a.system := by
   have menu : (a.lock known).menu = a.menu := by
     unfold Agent.menu
     refine congrArg (fun g => a.can.filterMap g) (funext fun name => ?_)
-    exact asked_lock _ (fun f => by rw [lock_about]) name
+    simp only [takes_lock, requires_lock, depth_lock]
+    exact asked_lock (fun f => _ ++ f.about ++ _) (fun f => by rw [lock_about]) name
   have notable : (a.lock known).notable = a.notable :=
     facts_lock _ fun f => by
       rcases lock_cases (known := known) f with same | ⟨same, ⟨text, how⟩, _⟩
@@ -765,10 +795,19 @@ theorem system_lock : (a.lock known).system = a.system := by
       rcases lock_cases (known := known) f with same | ⟨same, ⟨text, how⟩, _⟩
       · rw [same]
       · rw [same]; simp [how]
+  have infers : (a.lock known).facts.any Fact.infers = a.facts.any Fact.infers := by
+    unfold Agent.lock
+    rw [List.any_map, show Fact.infers ∘ Fact.lock known = Fact.infers from
+      funext fun f => lock_same Fact.infers (by intro f _ how; simp [Fact.infers, how]) f]
   have noting : (a.lock known).noting = a.noting := by
-    unfold Agent.noting; rw [notable, lookups]; rfl
+    unfold Agent.noting; rw [notable, lookups, infers]; rfl
+  have confirms : (a.lock known).facts.any Fact.confirms = a.facts.any Fact.confirms := by
+    unfold Agent.lock
+    rw [List.any_map, show Fact.confirms ∘ Fact.lock known = Fact.confirms from funext lock_confirms]
+  have writing : (a.lock known).writing = a.writing := by
+    unfold Agent.writing; rw [notable, confirms]; rfl
   unfold Agent.system
-  rw [common, menu, notable, lookups, noting]
+  rw [common, menu, notable, lookups, noting, writing]
   rfl
 
 /-- **What is locked stays locked.** What the model is shown is the same whatever is written in the
@@ -798,14 +837,14 @@ theorem locks_hold (s : State) : brief (a.lock s.known) s = brief a s := by
       funext d; unfold deedLine; rw [isSecret_lock, aboutOf_lock]
     have wants : wantLines (a.lock s.known) s = wantLines a s := by
       unfold wantLines Todo.describe
-      simp only [plan_lock, aboutOf_lock, isConfirm_lock]
+      simp only [plan_lock, aboutOf_lock, isConfirm_lock, isOpen_lock, isPick_lock]
     have shelved : shelvedLines (a.lock s.known) s = shelvedLines a s := by
       unfold shelvedLines
       rw [show (a.lock s.known).facts = a.facts.map (Fact.lock s.known) from rfl, List.filterMap_map]
       congr 1; funext f
       simp only [Function.comp, lock_confirms, lock_about, refusedLine_lock, wornLine_lock]
     have closing : closingLines (a.lock s.known) s = closingLines a s := by
-      unfold closingLines
+      unfold closingLines focus
       rw [missing_lock]
       have : ∀ w : Option String,
           ((w.bind fun w => (a.lock s.known).find w).map fun f => f.needed)

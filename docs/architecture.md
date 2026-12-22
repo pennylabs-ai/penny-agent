@@ -77,6 +77,10 @@ would be a nuisance. If the list is looked up again and says something else, the
 they said before. It needs a new quote only if something else that the `pick` needs has changed, or if an act was done
 with that choice.
 
+People also choose before there is anything to choose from: "an e-bike, on Saturday". The bikes are only looked up once
+the day is known, so the engine keeps those words. As soon as the list is there, it reminds the model of them, and nobody
+is asked twice.
+
 Finished acts are different. What is done stays done when something is forgotten, when your application supplies another
 value, or when a lookup finds something else: a balance changes because it was paid. It no longer counts for a want when
 the person has given another value for it, or has chosen another one in your application, if the fact says that they
@@ -133,6 +137,9 @@ still being read out: the voice stops, and the key counts if the last value had 
 It gets a prompt in three parts: instructions that never change, the conversation, which only grows, and the situation,
 which comes last. Providers can cache the first two, which saves time before the first word.
 
+The instructions list what people can ask for, and which facts that takes from them, however many steps lie in between.
+Without that list, models tend to ask for whatever such a thing takes elsewhere.
+
 It gets no tools. It writes what it wants to say, as plain text. If there is anything to note, it goes on with the mark
 `<penny-note>` and one JSON object:
 
@@ -168,6 +175,15 @@ to nothing, that is tried once more. It is different when people *ask* again.
 Then what they want comes first once more, what did not work is tried again, and an act with a `confirm` line can be done
 another time, after a new yes. If they have said nothing since, the model is told that it is done already, and to ask them
 first. If the act used up a choice of theirs, they are asked which one it is to be now.
+
+The same goes for a question of the model about something that is still missing: the engine puts none of its own behind that,
+because two questions in one breath get one answer.
+
+A `bye` ends the conversation, but models are sometimes too quick with it: "Cancel my cleaning, thanks, bye" is not yet a
+yes. So it only counts as an answer to something that the person has said. If what they want takes nothing more from them
+than a yes that they have never been asked for, the engine goes on until it has asked, whatever the model says. If they
+have been asked, or if anything else is missing, the model is asked once whether they really mean to go, and its second
+`bye` counts.
 
 A yes and a new wish can come in one sentence: "Yes, and the check-up as well." Then what they agreed to is started
 first, with the values of the question, and only then the new choice is written down. If they add something that did not

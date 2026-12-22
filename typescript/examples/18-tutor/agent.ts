@@ -1,4 +1,11 @@
-import { act, agent, answered, ask, atLeast, choices, know, lookup, pick } from "../src/index.ts";
+/*
+ * 18 · A tutor
+ *
+ * Not every agent sells or books. Here code decides what is right and counts the tries, so nobody can talk the tutor into
+ * showing the method early. How to teach is up to the model.
+ */
+
+import { act, agent, answered, ask, atLeast, choices, know, lookup, pick } from "../../src/index.ts";
 
 /** Stands in for a course and a gradebook. */
 export const makeCourse = () => ({
@@ -6,12 +13,29 @@ export const makeCourse = () => ({
     { id: "a", title: "3x + 5 = 20", answer: "5" },
     { id: "b", title: "2(x - 1) = 8", answer: "5" },
   ],
-  tries: [] as { problem: string; right: boolean }[],
+  tries: [] as { problem: string; solution: string; right: boolean }[],
+  finished: false,
+  async finish() {
+    this.finished = true;
+  },
+  async lesson() {
+    return this.problems;
+  },
+  /** The engine may repeat a lookup, so that must do no harm: the same solution counts once. */
+  async mark(problem: string, written: string) {
+    const solution = written.replaceAll(/[^0-9-]/g, "");
+    const right = this.problems.find((p) => p.id === problem)?.answer === solution;
+    if (!this.tries.some((t) => t.problem === problem && t.solution === solution)) this.tries.push({ problem, solution, right });
+    return right;
+  },
+  async triesAt(problem: string) {
+    return this.tries.filter((t) => t.problem === problem).length;
+  },
 });
 
 export const makeTutor = (course = makeCourse()) => {
   const problems = lookup("the problems of this lesson", {
-    do: () => choices(course.problems, (p) => p.title),
+    do: async () => choices(await course.lesson(), (p) => p.title),
   });
   const problem = pick("the problem they work on", { problems });
 
@@ -20,18 +44,14 @@ export const makeTutor = (course = makeCourse()) => {
 
   const mark = lookup("whether their solution is right", {
     needs: { problem, solution },
-    do: ({ problem, solution }) => {
-      const right = solution.replaceAll(/[^0-9-]/g, "") === problem.answer;
-      course.tries.push({ problem: problem.id, right });
-      return right;
-    },
+    do: async ({ problem, solution }) => course.mark(problem.id, solution),
     text: (right) => (right ? "right" : "not right"),
   });
 
   /** Counted by code, so nobody can talk the tutor into showing the method early. */
   const tries = lookup("how often they have tried this problem", {
     needs: { problem, solution, mark: answered(mark) }, // Right or wrong, as long as it was marked.
-    do: ({ problem }) => course.tries.filter((t) => t.problem === problem.id).length,
+    do: async ({ problem }) => course.triesAt(problem.id),
   });
 
   const method = know("how to solve it", "Undo what was done to x, one step at a time, on both sides.", {
@@ -40,8 +60,11 @@ export const makeTutor = (course = makeCourse()) => {
 
   const finish = act("finish the lesson", {
     confirm: "Shall I close the lesson for today?",
-    do: () => true,
+    do: async () => {
+      await course.finish();
+    },
     done: "All done for today. Well worked!",
+    changes: [],
   });
 
   return agent({
@@ -53,6 +76,10 @@ export const makeTutor = (course = makeCourse()) => {
       "Never give the answer. Ask a question that helps them find the next step.",
       "Praise the effort, and be specific about what went well.",
     ],
-    pace: { first: 1500, quiet: 45_000 },
+    // After three minutes of silence it asks whether they are still there, and when it happens for the third time, it says
+    // goodbye. Without `quiet`, a chat waits for ever.
+    pace: { first: 1500, quiet: 3 * 60_000 },
   });
 };
+
+export default makeTutor;

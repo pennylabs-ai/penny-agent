@@ -215,6 +215,8 @@ structure Thought where
   asides : List String := []
   /-- It was shown something that they have to hear before we may ask for a yes. -/
   due : Bool := false
+  /-- It was asked whether they are really leaving. -/
+  parting : Bool := false
   /-- It has handed in its notes. Anything it says after that is ignored. -/
   noted : Bool := false
   /-- Its notes, while they are held back too. -/
@@ -339,6 +341,12 @@ structure State where
   /-- What the model has asked them back about, as we know it. Until they answer, or it has become
   something else, we ask for no yes, because their answer could be taken for one. -/
   recheck : List Input := []
+  /-- What the model has asked them for with its last words. As long as that is missing, we put no question
+  of ours behind it. -/
+  sought : List String := []
+  /-- What they have said for a choice before there was anything to choose from, as the model noted it. It is
+  reminded of that as soon as the choices are there. -/
+  hints : List Note := []
   /-- In how many turns of theirs in a row it has done so. A model that always lists something must not
   keep us from ever asking. -/
   rechecks : Nat := 0

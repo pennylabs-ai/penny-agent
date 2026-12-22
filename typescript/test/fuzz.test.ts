@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as core from "../src/core.ts";
 import { act, agent, type Agent, ask, atMost, choices, either, given, infer, know, lookup, number, pick, say } from "../src/index.ts";
-import { makeReceptionist } from "../examples/support.ts";
-import { makeSeller } from "../examples/sales.ts";
-import { makeTutor } from "../examples/tutor.ts";
+import { makeReceptionist } from "../examples/13-support/agent.ts";
+import { makeSeller } from "../examples/19-sales/agent.ts";
+import { makeTutor } from "../examples/18-tutor/agent.ts";
 import { random } from "./random.ts";
 
 /*

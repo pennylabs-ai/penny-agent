@@ -132,11 +132,44 @@ test("work is done with what they agreed to, not with what has turned up since",
 
 test("it asks for no yes when they want a moment, or are leaving", async () => {
   for (const [words, note] of [["Let me ask my partner", { wait: true }], ["I'll think about it. Bye!", { bye: true }]] as const) {
-    const { stage } = await staged([asks, { say: "Of course.", note }], { read: () => "other" });
+    // Whoever leaves with something undone is asked about once, so the model has to say that it means it.
+    const { stage } = await staged([asks, { say: "Of course.", note }, { note }], { read: () => "other" });
     await stage.says("Pay 500");
     await stage.says(words, 100);
     assert.equal(stage.reply, "Of course.");
+    assert.equal(stage.state.over, "bye" in note);
   }
+});
+
+test("it does not hang up on what still waits for their yes because the model took it for done", async () => {
+  const { paid, stage } = await staged([asks, { say: "Goodbye!", note: { bye: true } }, { say: "" }, { say: "" }], { read: () => "other" });
+  await stage.says("Pay 500");
+  await stage.says("Yes, and that's all for today, thanks", 1000);
+  assert.match(stage.model.requests[2]!.prompt.situation, /You note bye, but they still want something that is not done/);
+  assert.equal(stage.state.over, false);
+  assert.match(stage.reply, /^Goodbye! .*500.*\?$/);
+  assert.deepEqual(paid, []);
+});
+
+test("nobody hangs up before they have been asked for the yes, whatever the model says", async () => {
+  const { paid, stage } = await staged([{ say: "Thanks, all done. Goodbye!", note: { ...asks.note as object, bye: true } }, { say: "" }, { say: "" }]);
+  await stage.says("Pay 500", 1000);
+  assert.equal(stage.state.over, false);
+  assert.match(stage.reply, /Goodbye! .*500.*\?$/);
+  await stage.says("Yes", 1000);
+  assert.deepEqual(paid, ["500"]);
+});
+
+test("nobody hangs up unless they have said something that could be a goodbye", async () => {
+  const more = { say: "Anything else?", note: { bye: true } }; // It did not come from them.
+  const { paid, stage } = await staged([asks, { say: "" }, more, { say: "Bye.", note: { bye: true } }], { read: () => "yes" });
+  await stage.says("Pay 500", 1000);
+  await stage.says("Yes", 1000);
+  assert.deepEqual(paid, ["500"]);
+  assert.match(stage.reply, /Anything else\?$/);
+  assert.equal(stage.state.over, false);
+  await stage.says("No, thank you, bye");
+  assert.equal(stage.state.over, true);
 });
 
 test("news of other work does not come between a question and its answer", async () => {
@@ -397,7 +430,7 @@ for (const asks of [1, 3]) {
   }
 }
 
-/** They answer a question, and "One moment." is said while that is still being read. */
+/** They answer a question, and "Let me see." is said while that is still being read. */
 const waiting = async (reply: string, next: Line, read: (reply: string) => "yes" | "other") => {
   const booked: string[] = [];
   const time = ask("the time");
@@ -414,7 +447,7 @@ const waiting = async (reply: string, next: Line, read: (reply: string) => "yes"
   await stage.begin();
   await stage.says("Book it at 6", 5000);
   await stage.says(reply, 1300);
-  assert.equal(stage.reply, "One moment.");
+  assert.equal(stage.reply, "Let me see.");
   return { stage, booked };
 };
 

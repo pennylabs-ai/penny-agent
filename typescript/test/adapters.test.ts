@@ -165,6 +165,24 @@ async function* cutUp(text: string, size: number) {
   for (let i = 0; i < text.length; i += size) yield text.slice(i, i + size);
 }
 
+test("a note is understood even if a model closes it in its own way", async () => {
+  const note = async (text: string): Promise<Chunk | undefined> => {
+    const all: Chunk[] = [];
+    const stream = (async function* () { yield `Hi. <penny-note>${text}`; })();
+    for await (const chunk of chunksOf(stream)) all.push(chunk);
+    return all.find((c) => c.kind === "note");
+  };
+  const fine = { kind: "note", input: { want: ["pay } {"], facts: [{ quote: 'a "b" }' }] } };
+  const json = JSON.stringify(fine.input);
+  for (const text of [json, `${json}</penny-note>`, `${json}</penny>`, `${json}}`, `${json}]}`, `\`\`\`json\n${json}\n\`\`\``, `\n${json}\n</penny-note>\n`]) {
+    assert.deepEqual(await note(text), fine, text);
+  }
+  // Anything more than that may have been meant for them.
+  assert.deepEqual(await note(`${json} And one more thing.`), { ...fine, stray: true });
+  // Of two notes, neither is taken, or else one would get lost without a word.
+  assert.deepEqual(await note(`{"want":["pay"]}\n{"wait":true}`), { kind: "note", input: `{"want":["pay"]}\n{"wait":true}` });
+});
+
 test("words and note are told apart, however the text is cut into pieces", async () => {
   const cut = async (text: string, size: number) => {
     let words = "";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeClinic, makeReceptionist } from "../examples/support.ts";
+import { makeClinic, makeReceptionist } from "../examples/13-support/agent.ts";
 import { act, agent, ask, lookup, say } from "../src/index.ts";
 import { Stage } from "./stage.ts";
 
@@ -170,4 +170,13 @@ test("it never talks while the person does", async () => {
   const before = stage.heard.length;
   await stage.pass(20_000);
   assert.equal(stage.heard.length, before);
+});
+
+test("whoever has to wait again hears other words", async () => {
+  const slow = (say: string) => ({ after: 2000, say });
+  const stage = new Stage(agent({ role: "x", can: {} }), { script: [slow("Yes."), slow("No."), slow("Maybe."), slow("Never.")] });
+  await stage.begin();
+  for (const text of ["One?", "Two?", "Three?", "Four?"]) await stage.says(text, 3000);
+  const waited = stage.heard.filter((h) => h.who === "penny" && h.text.length > 6).map((h) => h.text);
+  assert.deepEqual(waited, ["One moment.", "Let me see.", "Just a second.", "One moment."]);
 });

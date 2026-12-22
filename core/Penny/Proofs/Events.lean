@@ -61,6 +61,16 @@ theorem hold_same (new : Bool) (back : List Input) (s : State) : Same s (hold ne
   repeat' split
   all_goals exact {}
 
+theorem seek_same (notes : Notes) (s : State) : Same s (seek a notes s) := by
+  unfold seek
+  split
+  all_goals exact {}
+
+theorem part_same (notes : Notes) (new asked : Bool) (s : State) : Same s (part a notes new asked s) := by
+  unfold part refuse
+  repeat' split
+  all_goals exact {}
+
 /-- A mark on work that is under way changes nothing about it. -/
 theorem passOn_changes (wants : List String) (s : State) :
     Changes a e 0 s (passOn wants s) ∧ (passOn wants s).thought = s.thought := by
@@ -102,11 +112,16 @@ theorem takeNotes_changes (seen : Thought) (notes : Notes) (s : State) {t : Thou
       (suppose_same x v).trans same⟩) _ ((passed all).2.trans (wants all).2)
   have taken := fun all new back => Changes.then_ first.1 (.then_ facts.1 (.then_ (wants all).1
     (.then_ (passed all).1 (.then_ (supposed all).1 (.same (hold_same new back _))))))
+  generalize made : part a notes s.unread seen.parting _ = v
+  have parted : Changes a e 0 s v := by
+    subst made
+    exact .then_ (taken _ _ _) (.then_ (.same (seek_same notes _)) (.then_ (.same {}) (.same (part_same notes _ _ _))))
+  clear made
   split
-  · exact .then_ (taken _ _ _) (.then_ (.same {}) (handOff_changes _ _))
+  · exact .then_ parted (handOff_changes _ _)
   · split
-    · exact .then_ (taken _ _ _) (.same {})
-    · exact .then_ (taken _ _ _) (.same {})
+    · exact .then_ parted (.same {})
+    · exact parted
 
 theorem endThought_changes (t : Thought) (s : State) : Changes a e 0 s (endThought t s) := by
   unfold endThought
@@ -312,6 +327,7 @@ theorem think_from {v w t : State} (guess : Option String) (draft : String)
   refine .then_ (.one (.think v
     { id := w.nextId, since := now, guess := guess, draft := draft, question := answered a w
       shown := missing a (shelve a w), wants := (shelve a w).wants, due := w.due
+      parting := w.refused.contains tooEarly
       asides := (w.asides.filter fun x => !x.told w).map fun x => x.text } (brief a (shelve a w))
     ((answered a w).map fun q => q.exchange w) rfl rfl ?_)) ?_
   · intro q h
@@ -891,9 +907,8 @@ theorem absorb_changes (e : Event) (s : State) (first : s.out = []) :
     · intro _ id text h
       unfold dropThought abandon at h
       rw [reopen_same] at h
-      split at h
-      · simp [first] at h
-      · simp [first] at h
+      dsimp only at h
+      split at h <;> split at h <;> simp [first] at h
     · dsimp only
       split
       · exact .then_ (.one (.signal _ .hush rfl)) (.same {})
