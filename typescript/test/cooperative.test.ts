@@ -43,7 +43,8 @@ const sentences = (text: string) => text.match(/[^.?!]+[.?!]/g)?.map((s) => s.tr
 /** All of it was said, perhaps without the last full stop. */
 const has = (text: string, answer: string) => sentences(answer).every((s) => text.includes(s.slice(0, -1)));
 /** What was said besides fillers. */
-const answer = (text: string) => FILLERS.reduce((rest, filler) => rest.replaceAll(filler, ""), text).trim();
+const answer = (text: string) => FILLERS.reduce((rest, filler) => rest.replaceAll(filler, ""), text)
+  .replace(/([^.?!…]*)…/g, (all, begun: string) => (FILLERS.some((filler) => filler.startsWith(begun.trim())) ? "" : all)).trim();
 const last = (text: string, what: RegExp) => [...text.matchAll(what)].at(-1);
 
 /** One conversation: what was said, and what went wrong. */
@@ -240,6 +241,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   }
   const read = ({ reply }: { readonly reply: string }) =>
     work("it reads", slowReader ? 300 + r.below(2500) : r.below(300), (): core.Reading => {
+      if (/^No.*Please book/s.test(reply)) return "other"; // They want it after all.
       if (/^No, (?!thank you\.$)/.test(reply)) return r.one(["no", "other"]); // A no and a correction.
       return /^(Yes|Exactly)/.test(reply) ? "yes" : reply.startsWith("No") ? "no" : "other";
     });
