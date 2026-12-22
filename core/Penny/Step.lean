@@ -566,7 +566,7 @@ def Thought.fits (t : Thought) (text plain : String) (question : Option Question
 /-- They had indeed finished, so what was prepared is good. Otherwise it is thrown away. -/
 def onSaid (a : Agent) (now : Time) (text plain : String) (seen : Option Nat) (s : State) : State :=
   if plain.isEmpty then onNoise a now s else
-  let next := hear text plain seen (reopen (fresh a now s))
+  let next := hear text plain seen (fresh a now s)
   match s.thought with
   | some t =>
     if t.fits text plain (answered a next) && !s.news then

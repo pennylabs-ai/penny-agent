@@ -357,9 +357,8 @@ theorem onSaid_changes (text plain : String) (seen : Option Nat) (s : State) (fi
   · exact onNoise_changes s rfl
   rename_i real
   have real : plain.isEmpty = false := by simpa using real
-  have next : Changes a (.said text plain seen) 0 s (hear text plain seen (reopen (fresh a now s))) :=
-    .then_ (fresh_changes s rfl) (.then_ (reopen_changes _) (hear_changes text plain seen _ fun _ =>
-      ⟨by rw [reopen_same]; exact first, rfl⟩))
+  have next : Changes a (.said text plain seen) 0 s (hear text plain seen (fresh a now s)) :=
+    .then_ (fresh_changes s rfl) (hear_changes text plain seen _ fun _ => ⟨first, rfl⟩)
   refine .then_ next ?_
   split
   · rename_i t thought
@@ -367,7 +366,7 @@ theorem onSaid_changes (text plain : String) (seen : Option Nat) (s : State) (fi
     · rename_i fits
       refine .then_ (.one (.mind _ t { t with guess := none } ?_ rfl (.inl rfl) rfl (.inl rfl)
         (.inr ⟨rfl, fun asked => ⟨plain, seen, real, ?_⟩⟩))) (proceed_changes _)
-      · rw [reopen_same]; exact thought
+      · exact thought
       · simp only [Thought.fits, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at fits
         rcases fits.1.2 with none_ | same
         · dsimp only at asked

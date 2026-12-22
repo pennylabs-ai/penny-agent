@@ -223,6 +223,22 @@ test("work in the background does not swallow the answer they are waiting for", 
   assert.equal(filed, 1);
 });
 
+test("what only quiet work needs is looked up without a word, and without waking the model", async () => {
+  const filed: string[] = [];
+  const name = ask("their name");
+  const score = lookup("how good a customer they are", { needs: { name }, do: async () => { await stage.clock.sleep(500); return "gold"; } });
+  const file = act("file the call", { needs: { name, score }, confirm: false, do: ({ name, score }) => void filed.push(`${name}: ${score}`) });
+  const balance = lookup("the balance", { needs: { name }, do: () => 12 });
+  const stage: Stage = new Stage(agent({ role: "x", can: { balance }, always: { file }, pace }), {
+    script: [{ say: "Hi Ana.", note: { facts: [fact("name", "Ana")] } }],
+  });
+  await stage.begin();
+  await stage.says("It's Ana", 5000);
+  assert.deepEqual(filed, ["Ana: gold"]);
+  assert.equal(stage.reply, "Hi Ana.");
+  assert.equal(stage.model.requests.length, 1);
+});
+
 test("what-ifs that never answer do not use up the tries of the real thing", async () => {
   const guests = ask("how many guests");
   const price = lookup("the price", { needs: { guests }, do: ({ guests }) => (guests === "4" ? "40 dollars" : new Promise<string>(() => {})) });

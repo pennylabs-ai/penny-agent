@@ -1688,7 +1688,7 @@ export function agentNoting(a: Agent): readonly string[] {
 export function workings(a: Agent): readonly string[] {
   return [
     "You talk and take notes. An engine reads your notes, looks things up, does the work and reports back.",
-    `Speak first. Then, if there is anything to note, write ${mark} and one JSON object, and nothing after it. Only what comes before ${mark} is said to them.`,
+    `Speak first. Then, if there is anything to note, write ${mark} and one JSON object, and nothing after it. Only what comes before ${mark} is said to them. It looks like this: What you say. ${mark}{"asked": ["a name"], "wait": true}`,
     "Note only what the person really said, each with their own words as the quote.",
     "When you ask them for a fact, list it under asked.",
     "Never say that something is done, booked, changed or found unless it is listed under Done or Known.",
@@ -2913,7 +2913,7 @@ export function onSaid(
   if (plain === "") {
     return onNoise(a, now, s);
   }
-  const next = hear(text, plain, seen, reopen(fresh(a, now, s)));
+  const next = hear(text, plain, seen, fresh(a, now, s));
   if (s.thought !== null) {
     const t = s.thought;
     if (thoughtFits(t, text, plain, answered(a, next)) && !s.news) {
