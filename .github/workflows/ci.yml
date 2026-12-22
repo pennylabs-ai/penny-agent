@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+      # Builds the core and the proofs, and has the kernel check every proof again by itself.
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: core
+          leanchecker: true
+      - run: npm ci
+        working-directory: typescript
+      - run: ./check.sh
+      - name: Generated files are up to date
+        run: git diff --exit-code
+      - name: The built package can be imported
+        run: |
+          npm run build
+          node --input-type=module -e 'const { agent } = await import("penny-agent"); agent({ role: "x" });
+            await import("penny-agent/claude"); await import("penny-agent/openai");'
+        working-directory: typescript

@@ -1,0 +1,56 @@
+{
+  "name": "penny-agent",
+  "version": "0.1.0",
+  "description": "Natural conversational agents with a proven core. Chat and voice on one engine.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run --silent build",
+    "check": "npm run --silent docs && tsc --noEmit",
+    "docs": "node test/docs.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "render": "cd ../core && lake exe render typescript ../typescript/src/core.ts",
+    "chat": "node examples/chat.ts",
+    "web": "node examples/web/server.ts"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@types/node": "^24.19.5",
+    "openai": "^7.80.0",
+    "typescript": "^7.1.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./claude": {
+      "types": "./dist/claude.d.ts",
+      "default": "./dist/claude.js"
+    },
+    "./openai": {
+      "types": "./dist/openai.d.ts",
+      "default": "./dist/openai.js"
+    }
+  },
+  "peerDependencies": {
+    "@anthropic-ai/sdk": ">=1.24.0",
+    "openai": ">=7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    }
+  }
+}
