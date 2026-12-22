@@ -2,7 +2,7 @@
   "name": "penny-agent",
   "version": "0.1.0",
   "description": "Natural conversational agents with a proven core. Chat and voice on one engine.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {

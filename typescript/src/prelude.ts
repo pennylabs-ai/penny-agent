@@ -1,6 +1,6 @@
 /**
  * The few operations of the core whose Lean meaning is not the obvious JavaScript operator.
- * Hand-written and trusted; `test/prelude.test.ts` pins every edge case to the value Lean gives.
+ * Hand-written and trusted; the stored traces pin its edge cases to what Lean gives.
  */
 
 /** Natural number division: rounds down, and dividing by zero gives zero. */
