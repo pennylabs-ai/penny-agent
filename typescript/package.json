@@ -15,10 +15,40 @@
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
-    "render": "cd ../core && lake exe render typescript ../typescript/src/core.ts"
+    "render": "cd ../core && lake exe render typescript ../typescript/src/core.ts",
+    "chat": "node examples/chat.ts",
+    "web": "node examples/web/server.ts"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
     "@types/node": "^24.19.5",
+    "openai": "^7.80.0",
     "typescript": "^7.1.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./claude": {
+      "types": "./dist/claude.d.ts",
+      "default": "./dist/claude.js"
+    },
+    "./openai": {
+      "types": "./dist/openai.d.ts",
+      "default": "./dist/openai.js"
+    }
+  },
+  "peerDependencies": {
+    "@anthropic-ai/sdk": ">=1.24.0",
+    "openai": ">=7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    }
   }
 }

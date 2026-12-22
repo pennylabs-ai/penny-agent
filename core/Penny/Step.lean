@@ -84,7 +84,8 @@ def voice (id : Nat) (text : String) (s : State) : State :=
   { s with
     talk :=
       if s.talk.any fun t => t.id == id then
-        s.talk.map fun t => if t.id == id then { t with text := t.text ++ text } else t
+        s.talk.map fun t =>
+          if t.id == id && t.line.isNone then { t with text := t.text ++ text } else t
       else s.talk ++ [{ id := id, who := .agent, text := text, hearing := .saying }]
     owed := none
     quiet := none
@@ -189,7 +190,9 @@ def launch (a : Agent) (now : Time) (f : Fact) (known : List Known) (aside : Boo
     runs := s.runs ++ [{ id := s.nextId, fact := f.name, inputs := inputs, since := now,
                          aside := aside }]
     -- A yes is good for one piece of work.
-    known := s.known.filter fun k => !(f.acts && a.isOnce k.fact && inputs.any fun i => i.fact == k.fact)
+    known := if f.acts then
+        forgetAll s.known ((inputs.filter fun i => a.isOnce i.fact).map fun i => i.fact)
+      else s.known
     news := s.news && !f.acts
     out := s.out ++ [.run s.nextId f.name inputs] }
 
@@ -426,7 +429,8 @@ def fresh (a : Agent) (now : Time) (s : State) : State :=
 def onSaid (a : Agent) (now : Time) (text plain : String) (seen : Option Nat) (s : State) : State :=
   if plain.isEmpty then { s with person := false }
   else
-    let ready := s.thought.bind fun t => if t.guess == some plain && !s.news then some t else none
+    let ready := s.thought.bind fun t =>
+      if t.guess == some plain && !s.news && seen.isNone then some t else none
     let s := hear text plain seen (fresh a now s)
     match ready with
     | some t => proceed a now { s with thought := some { t with guess := none } }
@@ -478,17 +482,21 @@ def onHeard (a : Agent) (now : Time) (id : Nat) (s : State) : State :=
   | some t =>
     reached a now t true
       { s with
-        talk := s.talk.map fun x => if x.id == id then { x with hearing := .heard } else x }
+        talk := s.talk.map fun x =>
+          if x.id == id && x.hearing == .saying then { x with hearing := .heard } else x }
 
 def onCut (a : Agent) (now : Time) (id : Nat) (text : String) (s : State) : State :=
   match s.talk.find? fun t => t.id == id && t.hearing == .saying with
   | none => s
   | some t =>
-    reached a now { t with text := text } false
-      { s with
-        talk := (s.talk.map fun x =>
-          if x.id == id then { x with hearing := .cut, text := text } else x).filter
-            fun x => !(x.id == id && x.text.isEmpty) }
+    if text.isEmpty then
+      { s with talk := s.talk.filter fun x => !(x.id == id && x.hearing == .saying) }
+    else
+      reached a now { t with text := text } false
+        { s with
+          talk := s.talk.map fun x =>
+            if x.id == id && x.hearing == .saying then { x with hearing := .cut, text := text }
+            else x }
 
 /-- Everything that was looked up, as opposed to said or done. -/
 def Agent.lookedUp (a : Agent) : List String :=
@@ -526,6 +534,7 @@ def onRan (a : Agent) (now : Time) (id : Nat) (outcome : Outcome) (s : State) : 
         failures := s.failures.filter fun x => x.id != id
         news := s.news || waited }
     let inputs := lasting a r.inputs
+    let shown := inputs.filter fun i => !((a.find i.fact).map fun g => g.secret).getD true
     match a.find r.fact with
     | none => s
     | some f =>
@@ -533,7 +542,7 @@ def onRan (a : Agent) (now : Time) (id : Nat) (outcome : Outcome) (s : State) : 
       | .ok value =>
         if r.aside then
           { s with asides := s.asides ++
-              [f.name ++ " with " ++ ", ".intercalate (inputs.map fun i => i.value.text) ++ ": "
+              [f.name ++ " with " ++ ", ".intercalate (shown.map fun i => i.value.text) ++ ": "
                 ++ (if f.secret then "known" else value.text)] }
         else
           let fresh := current inputs s.known
@@ -604,8 +613,10 @@ def absorb (a : Agent) (now : Time) (e : Event) (s : State) : State :=
 def expire (a : Agent) (now : Time) (s : State) : State :=
   let old := s.known.filter fun k =>
     (((a.find k.fact).bind fun f => f.lasts).map fun d => decide (k.since + d < now)).getD false
-  let s := if old.isEmpty then s
-    else { s with known := forgetAll s.known (old.map fun k => k.fact) }
+  if old.isEmpty then s else { s with known := forgetAll s.known (old.map fun k => k.fact) }
+
+/-- Stops waiting for what takes too long. -/
+def overdue (a : Agent) (now : Time) (s : State) : State :=
   let late := s.runs.filter fun r => !r.late && r.since + a.pace.limit ≤ now
   let s := if late.isEmpty then s
     else
@@ -629,7 +640,7 @@ def filler (a : Agent) (s : State) : State :=
   let s := { s with owed := none }
   let untold := s.runs.find? fun r =>
     !r.told && !r.late && !r.aside
-      && ((a.find r.fact).map fun f => !(waitLine f).isEmpty).getD false
+      && ((a.find r.fact).map fun f => !(fill (waitLine f) r.inputs).isEmpty).getD false
   match untold with
   | some r => tellWait a r s
   | none =>
@@ -700,7 +711,7 @@ def step (a : Agent) (now : Time) (e : Event) (s : State) : State :=
     | .ran id outcome => onRan a now id outcome s
     | _ => s
   else
-    let s := absorb a now e (expire a now s)
+    let s := overdue a now (absorb a now e (expire a now s))
     if s.over then s
     else rest a now (drive a now (2 * a.facts.length + s.receipts.length + s.wants.length + 4) s)
 

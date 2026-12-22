@@ -10,5 +10,7 @@ export type { Clock, ConversationOptions, Entry, Output } from "./conversation.t
 export { noteTool, readingOf, readingPrompt } from "./model.ts";
 export type { Chunk, Model, Request, Schema } from "./model.ts";
 export type { Line } from "./scripted.ts";
+export { Voice } from "./voice.ts";
+export type { Mouth } from "./voice.ts";
 export { ScriptedModel } from "./scripted.ts";
 export type { Event, Effect, State, Pace, Prompt, Exchange, Reading } from "./core.ts";

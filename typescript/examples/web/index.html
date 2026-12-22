@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penny</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: light-dark(#f6f4ee, #17181a); --card: light-dark(#fffefb, #202225);
+    --ink: light-dark(#23211c, #ece9e1); --soft: light-dark(#706b60, #a19c91);
+    --line: light-dark(#e2ddd1, #34363a); --copper: light-dark(#a4501f, #e2935f);
+    font: 16px/1.5 ui-sans-serif, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100dvh; background: var(--paper); color: var(--ink); display: grid; grid-template-columns: 1fr 20rem; }
+  main { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; max-width: 46rem; width: 100%; margin: 0 auto; padding: 0 1.25rem; }
+  header { display: flex; gap: .75rem; align-items: center; padding: 1rem 0; }
+  h1 { font-size: 1.1rem; margin: 0 auto 0 0; }
+  h1::before { content: ""; display: inline-block; width: .8em; height: .8em; border-radius: 50%; background: var(--copper); margin-right: .5em; }
+  #talk { overflow-y: auto; display: flex; flex-direction: column; gap: .6rem; padding: .5rem 0 1rem; }
+  .turn { max-width: 80%; padding: .55rem .85rem; border-radius: 1rem; background: var(--card); border: 1px solid var(--line); overflow-wrap: anywhere; }
+  .them { align-self: flex-end; background: var(--copper); color: light-dark(#fff, #17181a); border-color: transparent; }
+  .note { align-self: center; border: 0; background: none; color: var(--soft); font-size: .875rem; }
+  .answers { display: flex; gap: .5rem; }
+  form { display: flex; gap: .5rem; padding: .75rem 0 1.25rem; }
+  input, button, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: .7rem; padding: .55rem .9rem; }
+  input { flex: 1; min-width: 0; }
+  button { cursor: pointer; }
+  button[aria-pressed="true"], button.main { background: var(--copper); border-color: transparent; color: light-dark(#fff, #17181a); }
+  :focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
+  aside { border-left: 1px solid var(--line); padding: 1.25rem; overflow-y: auto; font-size: .875rem; }
+  aside h2 { font-size: .875rem; margin: 0 0 .35rem; }
+  aside section { margin-bottom: 1.25rem; }
+  aside p { margin: 0; color: var(--soft); }
+  dl { margin: 0; display: grid; gap: .4rem; }
+  dt { font-weight: 600; }
+  dd { margin: 0; color: var(--soft); overflow-wrap: anywhere; }
+  @media (max-width: 52rem) { body { grid-template-columns: 1fr; } aside { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Penny</h1>
+    <select id="agent" aria-label="Agent"></select>
+    <button id="mic" type="button" aria-pressed="false">Talk aloud</button>
+  </header>
+  <div id="talk" role="log" aria-live="polite"></div>
+  <form id="form">
+    <input id="text" autocomplete="off" placeholder="Write a message" aria-label="Message">
+    <button class="main">Send</button>
+  </form>
+</main>
+<aside aria-label="What the engine knows">
+  <section><h2>They want</h2><p id="wants">Nothing yet</p></section>
+  <section><h2>In progress</h2><p id="busy">Nothing</p></section>
+  <section><h2>Done</h2><p id="done">Nothing yet</p></section>
+  <section><h2>Known</h2><dl id="known"></dl></section>
+</aside>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+let id, source, aloud = false, question = null, posts = Promise.resolve();
+
+/* Reports arrive in the order in which things happened. */
+const report = (event) => {
+  posts = posts.then(() => fetch("/report", { method: "POST", body: JSON.stringify({ talk: id, ...event }) })).catch(() => {});
+};
+
+const show = (text, who) => {
+  const turn = document.createElement("div");
+  turn.className = `turn ${who}`;
+  turn.textContent = text;
+  $("talk").append(turn);
+  turn.scrollIntoView({ block: "end" });
+  return turn;
+};
+
+/* What the agent says: shown at once, and in speech also played, one utterance after the other. */
+const bubbles = new Map();
+let queue = [];
+let playing;
+
+const play = () => {
+  if (playing || queue.length === 0) return;
+  const [next] = queue;
+  const text = next.parts.shift();
+  if (text === undefined) {
+    if (!next.closed) return;
+    queue.shift();
+    report({ kind: "heard", turn: next.id });
+    return play();
+  }
+  const speech = new SpeechSynthesisUtterance(text);
+  let at = 0;
+  speech.onboundary = (e) => { at = e.charIndex; };
+  playing = { next, text, heard: () => text.slice(0, at) };
+  speech.onend = () => { if (playing?.text !== text) return; next.heard += text; playing = undefined; play(); };
+  speech.onerror = () => { if (playing?.text !== text) return; playing = undefined; cutAll(""); };
+  speechSynthesis.speak(speech);
+};
+
+const cutAll = (part) => {
+  const all = queue;
+  queue = [];
+  all.forEach((u, i) => report({ kind: "cut", turn: u.id, text: u.heard + (i === 0 ? part : "") }));
+};
+
+const hush = () => {
+  const part = playing?.heard() ?? "";
+  playing = undefined;
+  speechSynthesis.cancel();
+  cutAll(part);
+};
+
+const on = {
+  hello(e) { id = e.id; },
+  say(e) {
+    let bubble = bubbles.get(e.id);
+    if (bubble) bubble.textContent += e.text;
+    else bubbles.set(e.id, (bubble = show(e.text, "penny")));
+    bubble.scrollIntoView({ block: "end" });
+    if (!aloud) return;
+    let u = queue.find((u) => u.id === e.id);
+    if (!u) queue.push((u = { id: e.id, parts: [], heard: "", closed: false }));
+    u.parts.push(e.text);
+    play();
+  },
+  close(e) {
+    const u = queue.find((u) => u.id === e.id);
+    if (u) { u.closed = true; play(); } else report({ kind: "heard", turn: e.id });
+  },
+  hush,
+  end(e) { show(e.text, "note"); source.close(); listen(false); },
+  error(e) { show(e.text, "note"); },
+  state(e) {
+    $("wants").textContent = e.wants.join(", ") || "Nothing yet";
+    $("busy").textContent = e.busy.join(", ") || "Nothing";
+    $("done").textContent = e.done.join(", ") || "Nothing yet";
+    $("known").replaceChildren(...e.known.flatMap(([name, text, trust]) => {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = name;
+      dd.textContent = `${text} (${trust})`;
+      return [dt, dd];
+    }));
+    if (e.question !== question) {
+      question = e.question;
+      document.querySelector(".answers")?.remove();
+      if (question !== null) {
+        const answers = document.createElement("div");
+        answers.className = "answers";
+        for (const [label, yes] of [["Yes", true], ["No", false]]) {
+          const button = document.createElement("button");
+          button.textContent = label;
+          button.onclick = () => { show(label, "them"); report({ kind: "press", yes, turn: e.question }); };
+          answers.append(button);
+        }
+        $("talk").append(answers);
+        answers.scrollIntoView({ block: "end" });
+      }
+    }
+  },
+};
+
+const start = () => {
+  source?.close();
+  hush();
+  bubbles.clear();
+  question = null;
+  $("talk").replaceChildren();
+  source = new EventSource(`/talk?agent=${encodeURIComponent($("agent").value)}`);
+  source.onmessage = ({ data }) => { const e = JSON.parse(data); on[e.kind](e); };
+  source.onerror = () => { if (source.readyState !== EventSource.CLOSED) show("The connection was lost. Choose an agent to start again.", "note"); source.close(); };
+};
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (text === "") return;
+  $("text").value = "";
+  if (aloud) report({ kind: "speaking" });
+  show(text, "them");
+  report({ kind: "said", text });
+};
+
+/* Speech in. A short pause starts an answer in silence; the final transcript releases it. */
+let recognition;
+const listen = (yes) => {
+  aloud = yes;
+  $("mic").setAttribute("aria-pressed", String(yes));
+  recognition?.abort();
+  recognition = undefined;
+  if (!yes) return hush();
+  const r = (recognition = new Recognition());
+  r.continuous = true;
+  r.interimResults = true;
+  let speaking = false, pause;
+  r.onresult = ({ results, resultIndex }) => {
+    const result = results[results.length - 1];
+    const text = [...results].slice(resultIndex).map((x) => x[0].transcript).join(" ").trim();
+    clearTimeout(pause);
+    if (!speaking) { speaking = true; report({ kind: "speaking" }); }
+    if (result.isFinal) {
+      speaking = false;
+      show(text, "them");
+      report({ kind: "said", text });
+    } else pause = setTimeout(() => report({ kind: "maybe", text }), 250);
+  };
+  r.onend = () => { if (recognition === r) r.start(); };
+  r.onerror = ({ error }) => { if (error === "not-allowed") { show("The microphone is not allowed on this page.", "note"); listen(false); } };
+  r.start();
+};
+
+$("mic").onclick = () => listen(!aloud);
+$("mic").hidden = !Recognition;
+$("agent").onchange = start;
+for (const name of await (await fetch("/agents")).json()) $("agent").append(new Option(name, name));
+start();
+</script>
+</body>
+</html>

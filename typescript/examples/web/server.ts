@@ -1,0 +1,88 @@
+/* Chat and speech in the browser, on one engine: `npm run web`, then open http://localhost:7366. */
+
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { Conversation } from "../../src/index.ts";
+import { agents, pickAgent } from "../agents.ts";
+import { modelFromEnv } from "../models.ts";
+
+const port = Number(process.env["PORT"] ?? 7366);
+const models = await modelFromEnv();
+const talks = new Map<string, Conversation>();
+
+/** Opens a conversation. The browser gets what the agent says as server-sent events. */
+function open(name: string, response: ServerResponse): void {
+  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+  const send = (event: object): void => void response.write(`data: ${JSON.stringify(event)}\n\n`);
+  const agent = pickAgent(name);
+  const secret = new Set(agent.spec.facts.filter((f) => f.secret).map((f) => f.name));
+  const talk = new Conversation(agent, {
+    ...models,
+    output: {
+      say: (id, text) => send({ kind: "say", id, text }),
+      close: (id) => send({ kind: "close", id }),
+      hush: () => send({ kind: "hush" }),
+      handoff: (reason) => send({ kind: "end", text: `A person takes over: ${reason}.` }),
+      leave: () => send({ kind: "end", text: "The conversation is over." }),
+    },
+    onStep: (_, { known, wants, runs, question, deeds, thought }) =>
+      send({
+        kind: "state",
+        wants,
+        known: known.map((k) => [k.fact, secret.has(k.fact) ? "a secret" : k.value.text, k.trust]),
+        busy: [...runs.map((r) => r.fact), ...(thought ? ["thinking"] : [])],
+        question: question?.turn ?? null,
+        done: deeds.map((d) => d.fact),
+      }),
+    onError: (error, where) => {
+      console.error(`Error while ${where}:`, error);
+      send({ kind: "error", text: `Error while ${where}. The server's log says more.` });
+    },
+  });
+  talks.set(talk.id, talk);
+  send({ kind: "hello", id: talk.id });
+  talk.begin();
+  response.on("close", () => {
+    talk.end();
+    talks.delete(talk.id);
+  });
+}
+
+/** What the browser reports: what the person does, and how much of a reply was played. */
+async function report(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  let body = "";
+  for await (const part of request) {
+    body += part;
+    if (body.length > 20_000) return void response.writeHead(413).end();
+  }
+  const { talk: id, kind, text, turn, yes } = JSON.parse(body) as Record<string, unknown>;
+  const talk = talks.get(String(id));
+  if (talk === undefined) return void response.writeHead(404).end();
+  if (kind === "speaking") talk.speaking();
+  else if (kind === "maybe") talk.maybe(String(text));
+  else if (kind === "said") talk.said(String(text));
+  else if (kind === "heard") talk.heard(Number(turn));
+  else if (kind === "cut") talk.cut(Number(turn), String(text));
+  else if (kind === "press") talk.press(yes === true, Number(turn));
+  response.writeHead(204).end();
+}
+
+const server = createServer((request, response) => {
+  const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
+  const work = async (): Promise<void> => {
+    if (request.method === "POST" && pathname === "/report") return report(request, response);
+    if (pathname === "/talk") return open(searchParams.get("agent") ?? "support", response);
+    if (pathname === "/agents") return void response.end(JSON.stringify(Object.keys(agents)));
+    if (pathname !== "/") return void response.writeHead(404).end();
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(await readFile(new URL("index.html", import.meta.url)));
+  };
+  work().catch((error: unknown) => {
+    console.error(error);
+    if (!response.headersSent) response.writeHead(400);
+    response.end();
+  });
+});
+
+// Only this computer can reach it: it spends your model credits and has no login.
+server.listen(port, "127.0.0.1", () => console.log(`Penny is at http://localhost:${port}`));

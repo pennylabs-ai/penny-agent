@@ -60,6 +60,11 @@ def Fact.open (f : Fact) : Bool :=
   | .pick _ => true
   | _ => false
 
+/-- We know it, but not as it has to be. -/
+def Fact.unfit (f : Fact) (v : Value) : Todo :=
+  let reason := if f.secret then "it is not what it has to be" else "it is " ++ v.text
+  if f.open then .fix f.name reason else .stuck f.name reason
+
 /-- What stands between a line and its being heard and agreed to. -/
 def todoLine (f : Fact) (agree : Bool) (s : State) : List Todo :=
   if s.talk.any (fun t => t.line == some f.name && t.hearing == .saying) then [.busy f.name]
@@ -105,10 +110,9 @@ def todo (a : Agent) (s : State) : Nat → String → List Todo
       let first := f.allNeeds.flatMap fun group =>
         if group.any fun n => n.holds s.known then [] else
         let ways := group.map fun n =>
-          match look s.known n.fact, (a.find n.fact).map fun g => g.open with
-          | some k, some false => [Todo.stuck n.fact ("it is " ++ k.value.text)]
-          | some k, _ => [Todo.fix n.fact ("it is " ++ k.value.text)]
-          | none, _ => todo a s fuel n.fact
+          match look s.known n.fact, a.find n.fact with
+          | some k, some g => [g.unfit k.value]
+          | _, _ => todo a s fuel n.fact
         match ways.find? fun way => !way.any Todo.isStuck with
         | some way => way
         | none => ways.head?.getD [.stuck name "it can never be done"]

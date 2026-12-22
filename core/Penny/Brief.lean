@@ -145,11 +145,15 @@ def closingLines (a : Agent) (s : State) : List String :=
     else []
   | _ => []
 
+def deedLine (a : Agent) (d : Deed) : String :=
+  if ((a.find d.fact).map fun f => f.secret).getD true then a.aboutOf d.fact
+  else a.aboutOf d.fact ++ ": " ++ d.value.text
+
 def situation (a : Agent) (s : State) : String :=
   "\n\n".intercalate
     (section_ "Known:" (knownLines a s)
       ++ section_ "You may now use:" (openLines a s)
-      ++ section_ "Done:" (s.deeds.map fun d => a.aboutOf d.fact ++ ": " ++ d.value.text)
+      ++ section_ "Done:" (s.deeds.map (deedLine a))
       ++ section_ "What-if results:" s.asides
       ++ section_ "Now:" (wantLines a s ++ closingLines a s ++ questionLines s ++ lullLines s)
       ++ section_ "Correct this from your last note:" s.refused)

@@ -881,6 +881,15 @@ export function factOpen(f: Fact): boolean {
   }
 }
 
+/** We know it, but not as it has to be. */
+export function factUnfit(f: Fact, v: Value): Todo {
+  const reason: string = f.secret ? "it is not what it has to be" : `it is ${v.text}`;
+  if (factOpen(f)) {
+    return { kind: "fix", fact: f.name, reason };
+  }
+  return { kind: "stuck", fact: f.name, reason };
+}
+
 /** What stands between a line and its being heard and agreed to. */
 export function todoLine(f: Fact, agree: boolean, s: State): readonly Todo[] {
   if (s.talk.some((t) => t.line === f.name && t.hearing === "saying")) {
@@ -977,20 +986,12 @@ export function todo(a: Agent, s: State, x: number, x2: string): readonly Todo[]
         }
         const ways = group.map(
           (n2): readonly Todo[] => {
-            const value2 = look(s.known, n2.fact);
-            const value3 = mapSome(agentFind(a, n2.fact), (g) => factOpen(g));
-            if (value2 !== null && value3 !== null && !value3) {
-              const k = value2;
-              return [{ kind: "stuck", fact: n2.fact, reason: `it is ${k.value.text}` }];
+            const k = look(s.known, n2.fact);
+            const g = agentFind(a, n2.fact);
+            if (k !== null && g !== null) {
+              return [factUnfit(g, k.value)];
             }
-            if (value2 !== null) {
-              const k2 = value2;
-              return [{ kind: "fix", fact: n2.fact, reason: `it is ${k2.value.text}` }];
-            }
-            if (value2 === null) {
-              return todo(a, s, fuel, n2.fact);
-            }
-            return unreachable();
+            return todo(a, s, fuel, n2.fact);
           }
         );
         const way2 = ways.find((way) => !way.some(todoIsStuck)) ?? null;
@@ -1295,6 +1296,13 @@ export function closingLines(a: Agent, s: State): readonly string[] {
   return [];
 }
 
+export function deedLine(a: Agent, d: Deed): string {
+  if (mapSome(agentFind(a, d.fact), (f) => f.secret) ?? true) {
+    return agentAboutOf(a, d.fact);
+  }
+  return `${agentAboutOf(a, d.fact)}: ${d.value.text}`;
+}
+
 export function situation(a: Agent, s: State): string {
   return [
     ...[
@@ -1304,15 +1312,7 @@ export function situation(a: Agent, s: State): string {
             ...section_("Known:", knownLines(a, s)),
             ...section_("You may now use:", openLines(a, s))
           ],
-          ...section_(
-            "Done:",
-            s.deeds.map(
-              (d) => `${agentAboutOf(
-                a,
-                d.fact
-              )}: ${d.value.text}`
-            )
-          )
+          ...section_("Done:", s.deeds.map((d) => deedLine(a, d)))
         ],
         ...section_("What-if results:", s.asides)
       ],
@@ -1407,7 +1407,11 @@ export function voice(id: number, text: string, s: State): State {
   return {
     ...s,
     talk: s.talk.some((t) => t.id === id)
-      ? s.talk.map((t2): Turn => t2.id === id ? { ...t2, text: `${t2.text}${text}` } : t2)
+      ? s.talk.map(
+        (t2): Turn => t2.id === id && t2.line === null
+          ? { ...t2, text: `${t2.text}${text}` }
+          : t2
+      )
       : [
         ...s.talk,
         { id, who: "agent", text, plain: "", hearing: "saying", line: null, inputs: [] }
@@ -1596,10 +1600,9 @@ export function launch(
   const inputs = factGather(f, known);
   return {
     ...s,
-    known: s.known.filter(
-      (k) => !(factActs(f) && agentIsOnce(a, k.fact) &&
-      inputs.some((i) => i.fact === k.fact))
-    ),
+    known: factActs(f)
+      ? forgetAll(s.known, inputs.filter((i) => agentIsOnce(a, i.fact)).map((i2) => i2.fact))
+      : s.known,
     runs: [
       ...s.runs,
       { id: s.nextId, fact: f.name, inputs, since: now, told: false, late: false, aside }
@@ -1972,7 +1975,12 @@ export function onSaid(
   if (plain === "") {
     return { ...s, person: false };
   }
-  const ready = mapSome(s.thought, (t): Thought | null => t.guess === plain && !s.news ? t : null);
+  const ready = mapSome(
+    s.thought,
+    (t): Thought | null => t.guess === plain && !s.news && seen === null
+      ? t
+      : null
+  );
   const s2 = hear(text, plain, seen, fresh(a, now, s));
   if (ready !== null) {
     const t2 = ready;
@@ -2057,7 +2065,14 @@ export function onHeard(a: Agent, now: Time, id: number, s: State): State {
     now,
     t2,
     true,
-    { ...s, talk: s.talk.map((x): Turn => x.id === id ? { ...x, hearing: "heard" } : x) }
+    {
+      ...s,
+      talk: s.talk.map(
+        (x): Turn => x.id === id && x.hearing === "saying"
+          ? { ...x, hearing: "heard" }
+          : x
+      )
+    }
   );
 }
 
@@ -2065,6 +2080,9 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
   const t2 = s.talk.find((t) => t.id === id && t.hearing === "saying") ?? null;
   if (t2 === null) {
     return s;
+  }
+  if (text === "") {
+    return { ...s, talk: s.talk.filter((x) => !(x.id === id && x.hearing === "saying")) };
   }
   return reached(
     a,
@@ -2074,10 +2092,10 @@ export function onCut(a: Agent, now: Time, id: number, text: string, s: State): 
     {
       ...s,
       talk: s.talk.map(
-        (x): Turn => x.id === id
-          ? { ...x, text, hearing: "cut" }
-          : x
-      ).filter((x2) => !(x2.id === id && x2.text === ""))
+        (x2): Turn => x2.id === id && x2.hearing === "saying"
+          ? { ...x2, text, hearing: "cut" }
+          : x2
+      )
     }
   );
 }
@@ -2141,6 +2159,7 @@ export function onRan(a: Agent, now: Time, id: number, outcome: Outcome, s: Stat
     news: s.news || waited
   };
   const inputs = lasting(a, r2.inputs);
+  const shown = inputs.filter((i) => !(mapSome(agentFind(a, i.fact), (g) => g.secret) ?? true));
   const f = agentFind(a, r2.fact);
   if (f === null) {
     return s2;
@@ -2153,8 +2172,8 @@ export function onRan(a: Agent, now: Time, id: number, outcome: Outcome, s: Stat
           ...s2,
           asides: [
             ...s2.asides,
-            `${f.name} with ${inputs.map(
-              (i) => i.value.text
+            `${f.name} with ${shown.map(
+              (i2) => i2.value.text
             ).join(", ")}: ${f.secret ? "known" : value2.text}`
           ]
         };
@@ -2297,28 +2316,33 @@ export function expire(a: Agent, now: Time, s: State): State {
       (d) => k.since + d < now
     ) ?? false
   );
-  const s2: State = old.length === 0
+  if (old.length === 0) {
+    return s;
+  }
+  return { ...s, known: forgetAll(s.known, old.map((k2) => k2.fact)) };
+}
+
+/** Stops waiting for what takes too long. */
+export function overdue(a: Agent, now: Time, s: State): State {
+  const late = s.runs.filter((r) => !r.late && r.since + a.pace.limit <= now);
+  const s2: State = late.length === 0
     ? s
-    : { ...s, known: forgetAll(s.known, old.map((k2) => k2.fact)) };
-  const late = s2.runs.filter((r) => !r.late && r.since + a.pace.limit <= now);
-  const s3: State = late.length === 0
-    ? s2
     : {
-      ...s2,
-      runs: s2.runs.map((r2): Run => r2.since + a.pace.limit <= now ? { ...r2, late: true } : r2),
+      ...s,
+      runs: s.runs.map((r2): Run => r2.since + a.pace.limit <= now ? { ...r2, late: true } : r2),
       failures: [
-        ...s2.failures,
+        ...s.failures,
         ...late.filter(
           (r3) => !r3.aside
         ).map((r4): Failure => runFailed(r4, "it took too long", true))
       ],
       news: true
     };
-  if (s3.thought !== null) {
-    const t = s3.thought;
-    return t.since + a.pace.limit <= now ? onLost(a, t.id, s3) : s3;
+  if (s2.thought !== null) {
+    const t = s2.thought;
+    return t.since + a.pace.limit <= now ? onLost(a, t.id, s2) : s2;
   }
-  return s3;
+  return s2;
 }
 
 /** Application code that the conversation is waiting for. */
@@ -2336,7 +2360,13 @@ export function filler(a: Agent, s: State): State {
   const s2: State = { ...s, owed: null };
   const untold = s2.runs.find(
     (r) => !r.told && !r.late && !r.aside &&
-    (mapSome(agentFind(a, r.fact), (f) => !(waitLine(f).length === 0)) ?? false)
+    (mapSome(
+      agentFind(a, r.fact),
+      (f) => !(fill(
+        waitLine(f),
+        r.inputs
+      ) === "")
+    ) ?? false)
   ) ?? null;
   if (untold !== null) {
     const r2 = untold;
@@ -2448,7 +2478,7 @@ export function step(a: Agent, now: Time, e: Event, s: State): State {
     }
     return s2;
   }
-  const s3 = absorb(a, now, e, expire(a, now, s2));
+  const s3 = overdue(a, now, absorb(a, now, e, expire(a, now, s2)));
   if (s3.over) {
     return s3;
   }
