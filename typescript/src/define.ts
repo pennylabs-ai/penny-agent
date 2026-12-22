@@ -23,23 +23,52 @@ export interface Condition<T> {
   readonly test: core.Test;
 }
 
+/** A fact, a condition, or several conditions on the same fact that must all hold. */
+export type Need = Fact<any> | Condition<any> | readonly Condition<any>[];
+
+type Way = Readonly<Record<string, Need>>;
+
 /** Any one of these will do. */
-export interface Either {
-  readonly ways: readonly Readonly<Record<string, Fact<any> | Condition<any>>>[];
+export interface Either<W extends readonly Way[] = readonly Way[]> {
+  readonly ways: W;
 }
 
-export type Needs = Readonly<Record<string, Fact<any> | Condition<any> | Either>>;
+export type Needs = Readonly<Record<string, Need | Either>>;
 
-/** What `do` receives: the value of every fact it needs, under the same name. */
-export type Values<N extends Needs> = {
-  readonly [K in keyof N]: N[K] extends Fact<infer T>
+type ValueOf<N> = N extends Fact<infer T>
+  ? T
+  : N extends Condition<infer T>
     ? T
-    : N[K] extends Condition<infer T>
+    : N extends readonly Condition<infer T>[]
       ? T
-      : true;
-};
+      : N extends Either<infer W>
+        ? Some<W[number]>
+        : never;
 
-/** A clear no from application code, with a reason that the model can explain. */
+type KeysOf<W> = W extends unknown ? keyof W : never;
+type At<W, K> = W extends unknown ? (K extends keyof W ? ValueOf<W[K]> : never) : never;
+type Some<W> = { readonly [K in KeysOf<W>]?: At<W, K> };
+
+/** What `do` receives: the value of every fact it needs, under the same name. For an `either`, it
+ * is an object with those of its facts that are known. */
+export type Values<N extends Needs> = { readonly [K in keyof N]: ValueOf<N[K]> };
+
+/** What is left of a value once it has been stored as JSON: a `Date` becomes a string. */
+export type Plain<T> = 0 extends 1 & T
+  ? T
+  : T extends string | number | boolean | null | undefined
+    ? T
+    : T extends Choices<infer I>
+      ? Choices<Plain<I>>
+      : T extends { toJSON(): infer J }
+        ? Plain<J>
+        : T extends (...args: never[]) => unknown
+          ? never
+          : T extends object
+            ? { readonly [K in keyof T]: Plain<T[K]> }
+            : T;
+
+/** @internal */
 export class No {
   readonly reason: string;
   constructor(reason: string) {
@@ -47,8 +76,12 @@ export class No {
   }
 }
 
-/** `return no("that slot has just been taken")` */
-export const no = (reason: string): No => new No(reason);
+/** A clear no from application code, with a reason that the model can explain:
+ * `find(phone) ?? no("no customer has that number")`. Anything else that is thrown counts as an
+ * error, after which nobody knows what has happened. */
+export const no = (reason: string): never => {
+  throw new No(reason);
+};
 
 /** A list to pick from. */
 export class Choices<T> {
@@ -60,32 +93,41 @@ export class Choices<T> {
 
 /** A list for `pick` to pick from. `text` is what is said aloud and shown to the model. */
 export const choices = <T>(items: readonly T[], text: (item: T) => string): Choices<T> =>
-  new Choices(items.map((value) => ({ value, text: text(value) })));
+  new Choices(items.map((value) => ({ value, text: text(value).trim() })));
 
 /** What `do` receives besides the values. */
 export interface Call {
-  /** The same for every attempt at the same work. Pass it on, so that nothing is done twice. */
+  /** Different for every piece of work. Pass it on to whatever does the work, so that a retry of
+   * yours does not do it twice. */
   readonly key: string;
-  /** Aborted when the conversation is over. */
+  /** Aborted when the conversation ends, but only for lookups: an act may finish. */
   readonly signal: AbortSignal;
 }
 
 interface Limits<N extends Needs> {
   /** What must be known first. */
   readonly needs?: N;
-  /** How long it stays true, in milliseconds. */
+  /** How long it stays true, in milliseconds. After that they have to say it again. */
   readonly lasts?: number;
   /** Tells the model that it is known, but not what it is. */
   readonly secret?: boolean;
 }
 
-interface Work<N extends Needs, T> extends Limits<N> {
-  do(values: Values<N>, call: Call): May<T | No | null | undefined>;
+interface Work<N extends Needs, T> {
+  /** What must be known first. */
+  readonly needs?: N;
+  /** Tells the model that it is known, but not what it is. */
+  readonly secret?: boolean;
+  /** Your code. Call `no("…")` if the answer is no. */
+  do(values: Values<N>, call: Call): May<T | void | null | undefined>;
   /** How the result is said aloud and shown to the model. */
-  readonly text?: (value: T) => string;
+  readonly text?: (value: NoInfer<T>) => string;
   /** Said if we have to wait for it. */
   readonly wait?: string;
-  /** After so many failures it is not tried again in this conversation. Three, unless you say. */
+  /** How long it may take, in milliseconds. */
+  readonly limit?: number;
+  /** After so many attempts that came to nothing it is not tried again in this conversation. Set it
+   * wherever someone could guess, such as a PIN. Unless you do, only errors count, up to three. */
   readonly tries?: number;
 }
 
@@ -93,7 +135,8 @@ type Made =
   | { readonly how: "ask"; readonly kind: Kind<any>; readonly guess: boolean }
   | { readonly how: "pick"; readonly list: string }
   | { readonly how: "run"; readonly act: boolean; readonly work: Work<any, any>; readonly done: string; readonly changes: readonly Fact<any>[] | undefined }
-  | { readonly how: "say"; readonly line: string; readonly agree: boolean }
+  | { readonly how: "say"; readonly line: string }
+  | { readonly how: "confirm"; readonly line: string; readonly button: boolean }
   | { readonly how: "know"; readonly text: string }
   | { readonly how: "given" };
 
@@ -121,12 +164,15 @@ export function ask(about: string, options: Limits<any> & { as?: Kind<unknown> }
   return fact(about, { how: "ask", kind: options.as ?? anything, guess: false }, options);
 }
 
-/** The model works it out for itself, like a search query. It never counts as something the person
- * said, so work that needs it has to say `guessed(...)`. */
-export function infer<T = string, N extends Needs = {}>(
+/** The model works it out for itself, like a search query or a summary. Needing it means that you
+ * accept the model's judgement. */
+export function infer(about: string): Fact<string>;
+export function infer<T, N extends Needs = {}>(
   about: string,
-  options: Limits<N> & { readonly as?: Kind<T> } = {},
-): Fact<T> {
+  options: Limits<N> & { readonly as: Kind<T> },
+): Fact<T>;
+export function infer<N extends Needs = {}>(about: string, options: Limits<N>): Fact<string>;
+export function infer(about: string, options: Limits<any> & { as?: Kind<unknown> } = {}): Fact<any> {
   return fact(about, { how: "ask", kind: options.as ?? anything, guess: true }, options);
 }
 
@@ -143,9 +189,18 @@ export function pick<T, N extends Needs = {}>(
   return fact(about, { how: "pick", list }, { ...options, needs: { ...options.needs, ...from } });
 }
 
-/** Application code finds it out. Runs by itself as soon as it is needed and possible. */
-export function lookup<T, N extends Needs = {}>(about: string, work: Work<N, T>): Fact<T> {
-  return fact(about, { how: "run", act: false, work, done: "", changes: undefined }, work);
+/** Application code finds it out. Runs by itself as soon as it is needed and possible, and again
+ * when anything it was made from changes. */
+export function lookup<T, N extends Needs = {}>(
+  about: string,
+  work: Work<N, T> & {
+    /** How long the result is good for, in milliseconds, before it is looked up again. */
+    readonly refresh?: number;
+  },
+): Fact<Plain<T>> {
+  const { needs = {}, secret, refresh } = work;
+  const made: Made = { how: "run", act: false, work, done: "", changes: undefined };
+  return fact(about, made, { needs, ...(secret && { secret }), ...(refresh !== undefined && { lasts: refresh }) });
 }
 
 /** Application code does something that matters, once, and only with everything it needs. */
@@ -159,20 +214,22 @@ export function act<T = true, N extends Needs = {}>(
     readonly button?: boolean;
     /** Said when it is done. It can use the result: `{reschedule}`. */
     readonly done?: string;
-    /** What is out of date afterwards. Everything that was looked up, unless you say. */
+    /** What is out of date afterwards. Unless you say, everything that was looked up and that is
+     * not secret. */
     readonly changes?: readonly Fact<any>[];
   },
-): Fact<T> {
-  const { confirm, button = false, done = "", changes, needs = {} } = work;
+): Fact<Plain<T>> {
+  const { confirm, button = false, done = "", changes, needs = {}, secret } = work;
   const made: Made = { how: "run", act: true, work, done, changes };
-  if (confirm === false) return fact(about, made, work);
-  const agreed = fact<true>(`their yes to: ${about}`, { how: "say", line: confirm, agree: true }, { needs });
-  return fact(about, made, { ...work, needs: { ...needs, [consent]: button ? verified(agreed) : agreed } });
+  const limits = secret ? { secret } : {};
+  if (confirm === false) return fact(about, made, { ...limits, needs });
+  const agreed = fact<true>(`their yes to: ${about}`, { how: "confirm", line: confirm, button }, { needs });
+  return fact(about, made, { ...limits, needs: { ...needs, [consent]: agreed } });
 }
 
 /** Exact words that the person has to hear in full, such as a legal notice. */
-export function say<N extends Needs = {}>(line: string, options: Limits<N> = {}): Fact<true> {
-  return fact(line, { how: "say", line, agree: false }, options);
+export function say<N extends Needs = {}>(line: string, options: Omit<Limits<N>, "secret"> = {}): Fact<true> {
+  return fact(line, { how: "say", line }, options);
 }
 
 /** Reference text. With `needs`, the model does not see it until they are met. */
@@ -188,33 +245,27 @@ export function know<N extends Needs = {}>(
 export const given = <T>(about: string, options: Pick<Limits<{}>, "lasts" | "secret"> = {}): Fact<T> =>
   fact(about, { how: "given" }, options);
 
-/* Conditions. There is no "not known": a missing value never opens anything. */
+/*
+ * Conditions. Needing a fact by itself means that it is known and is not `false`. There is no "not
+ * known": a missing value never opens anything.
+ */
 
 const when = <T>(fact: Fact<T>, test: core.Test): Condition<T> => ({ fact, test });
 
-export const is = <T>(fact: Fact<T>, value: T): Condition<T> =>
+/** It is known, whatever it is, even `false`. */
+export const answered = <T>(fact: Fact<T>): Condition<T> => when(fact, { kind: "known" });
+export const is = <T>(fact: Fact<T>, value: NoInfer<T>): Condition<T> =>
   when(fact, { kind: "is", data: encode(value) });
-export const isNot = <T>(fact: Fact<T>, value: T): Condition<T> =>
+export const isNot = <T>(fact: Fact<T>, value: NoInfer<T>): Condition<T> =>
   when(fact, { kind: "isNot", data: encode(value) });
 export const atMost = (fact: Fact<number>, limit: number): Condition<number> =>
-  when(fact, { kind: "atMost", limit });
+  when(fact, { kind: "atMost", limit: limitOf(limit) });
 export const atLeast = (fact: Fact<number>, limit: number): Condition<number> =>
-  when(fact, { kind: "atLeast", limit });
+  when(fact, { kind: "atLeast", limit: limitOf(limit) });
 
-/** `either({ discount: atMost(discount, 10) }, { approval })` */
-export const either = (...ways: Either["ways"]): Either => ({ ways });
-
-/** Accept the model's own judgement for this one. */
-export const guessed = <T>(fact: Fact<T>): Condition<T> & { readonly trust: "assumed" } => ({
-  ...when(fact, { kind: "known" }),
-  trust: "assumed",
-});
-
-/** Accept it only from application code, never because the person says so. */
-export const verified = <T>(fact: Fact<T>): Condition<T> & { readonly trust: "verified" } => ({
-  ...when(fact, { kind: "known" }),
-  trust: "verified",
-});
+/** `either({ approval }, { discount: atMost(discount, 10) })`. Everything inside one way must hold.
+ * If none of them holds yet, the first that can still be had is pursued. */
+export const either = <W extends readonly Way[]>(...ways: W): Either<W> => ({ ways });
 
 export interface AgentOptions {
   /** Who it is, in the second person: "You are Penny, the AI receptionist at Elm Dental." */
@@ -223,14 +274,15 @@ export interface AgentOptions {
   readonly opening?: string;
   /** What people can ask it for. */
   readonly can?: Readonly<Record<string, Fact<any>>>;
-  /** Reference text. */
+  /** Reference text: a string, or `know(…)` if it should stay hidden until something is met. */
   readonly knows?: Readonly<Record<string, Fact<any> | string>>;
   /** Facts to note, look up or tell without being asked, as soon as that is possible. */
   readonly always?: Readonly<Record<string, Fact<any>>>;
   /** Advice. It is followed most of the time. What must always hold belongs in `needs`. */
   readonly guidance?: readonly string[];
-  /** Whether the conversation can be handed to a person. */
+  /** Whether the conversation can be handed to a person. Then your output needs a `handoff`. */
   readonly human?: boolean;
+  /** How long a silence may last. The defaults differ between chat and voice. */
   readonly pace?: Partial<core.Pace>;
   /** Said if a silence has to be broken before the model has found words. */
   readonly fillers?: readonly string[];
@@ -246,10 +298,18 @@ export interface Agent {
   readonly spec: core.Agent;
   /** @internal */
   readonly makers: ReadonlyMap<string, Maker>;
+  /** @internal What the author said about the pace. */
+  readonly pace: Partial<core.Pace>;
 }
 
 const consent = Symbol("consent") as unknown as string;
-const consentOf = (name: string): string => `${name}Agreed`;
+
+/** Every way to choose one item of each list. */
+const product = <T>(lists: readonly (readonly T[])[]): T[][] =>
+  lists.reduce<T[][]>((all, list) => all.flatMap((some) => list.map((x) => [...some, x])), [[]]);
+
+/** The pace of a chat, where a silence means nothing. A voice brings its own. */
+export const chatPace: core.Pace = { first: 4000, again: 10_000, limit: 30_000, quiet: 0, nudges: 2 };
 
 /** Checks the configuration and makes an agent of it. Throws with everything that is wrong. */
 export function agent(options: AgentOptions): Agent {
@@ -257,15 +317,17 @@ export function agent(options: AgentOptions): Agent {
   const names = new Map<Maker, string>();
   const facts: (() => core.Fact)[] = [];
   const problems: string[] = [];
+  const agreements = new Map<string, string>();
 
-  const needOf = (name: string, need: Fact<any> | Condition<any>): core.Need => {
-    const condition = "test" in need ? (need as Condition<any> & { trust?: core.Trust }) : undefined;
-    add(name, (condition?.fact ?? need) as Maker);
-    return {
-      fact: name,
-      trust: condition?.trust ?? "heard",
-      test: condition?.test ?? { kind: "known" },
-    };
+  /** What has to hold for `need`: all of these. */
+  const needsOf = (name: string, need: Need): core.Need[] => {
+    const conditions = Array.isArray(need) ? (need as Condition<any>[]) : [need as Fact<any> | Condition<any>];
+    if (conditions.length === 0) problems.push(`${name} has an empty list of conditions`);
+    return conditions.map((x) => {
+      const maker = ("test" in x ? x.fact : x) as Maker;
+      add(name, maker);
+      return { fact: name, trust: trustOf(maker.made), test: "test" in x ? x.test : { kind: "holds" } };
+    });
   };
 
   /** Adds a fact after everything it needs, so that the list is in a useful order. */
@@ -276,7 +338,9 @@ export function agent(options: AgentOptions): Agent {
       return;
     }
     if (makers.has(name)) {
-      problems.push(`${name} is the name of two different facts`);
+      problems.push(name === "today"
+        ? "today is always there: it is the current date and time, so call your fact something else"
+        : `${name} is the name of two different facts`);
       return;
     }
     if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name)) problems.push(`"${name}" cannot be used as a name`);
@@ -285,13 +349,16 @@ export function agent(options: AgentOptions): Agent {
     const needs: core.Need[][] = [];
     for (const key of Reflect.ownKeys(maker.needs) as string[]) {
       const need = maker.needs[key]!;
-      const label = key === consent ? consentOf(name) : key;
-      if ("ways" in need) {
-        needs.push(need.ways.flatMap((way) => Object.entries(way).map(([n, x]) => needOf(n, x))));
+      if (key === consent) {
+        agreements.set(`${name}Agreed`, name);
+        needs.push(needsOf(`${name}Agreed`, need as Fact<true>));
+      } else if ("ways" in need) {
+        // One of the ways has to hold as a whole. The core wants it the other way round.
+        needs.push(...product(need.ways.map((way) => Object.entries(way).flatMap(([n, x]) => needsOf(n, x)))));
       } else if (maker.made.how === "pick" && key === maker.made.list) {
-        needOf(label, need); // The core adds the list to the needs of a `pick` itself.
+        needsOf(key, need); // The core adds the list to the needs of a `pick` itself.
       } else {
-        needs.push([needOf(label, need)]);
+        needs.push(...needsOf(key, need).map((n) => [n]));
       }
     }
     facts.push(() => ({
@@ -306,14 +373,17 @@ export function agent(options: AgentOptions): Agent {
     }));
   };
 
-  const howOf = (name: string, { made }: Maker): core.How => {
+  const howOf = (name: string, { made, needs }: Maker): core.How => {
+    const line = (template: string) => lineOf(template, needs);
     switch (made.how) {
       case "ask":
         return { kind: made.guess ? "infer" : "ask" };
       case "pick":
         return { kind: "pick", list: made.list };
       case "say":
-        return { kind: "say", line: lineOf(made.line), agree: made.agree, once: made.agree };
+        return { kind: "say", line: line(made.line) };
+      case "confirm":
+        return { kind: "confirm", line: line(made.line), button: made.button };
       case "know":
         return { kind: "know", text: made.text };
       case "given":
@@ -321,11 +391,14 @@ export function agent(options: AgentOptions): Agent {
       case "run":
         return {
           kind: "run",
-          act: made.act,
-          wait: lineOf(made.work.wait ?? ""),
-          done: lineOf(made.done),
-          tries: made.work.tries ?? 3,
-          changes: made.changes === undefined ? null : made.changes.map((f) => nameOf(name, f)),
+          work: {
+            act: made.act,
+            wait: line(made.work.wait ?? ""),
+            done: line(made.done),
+            tries: made.work.tries ?? null,
+            changes: made.changes === undefined ? null : made.changes.map((f) => nameOf(name, f)),
+            limit: made.work.limit ?? null,
+          },
         };
     }
   };
@@ -336,53 +409,75 @@ export function agent(options: AgentOptions): Agent {
     return name ?? "";
   };
 
-  const always: string[] = [];
-  const standing = (name: string, f: Fact<any>): void => {
-    add(name, f as Maker);
-    always.push(name);
-  };
-  if (options.opening !== undefined) standing("opening", say(options.opening));
   add("today", given<string>("the current date and time") as Maker);
-  for (const [name, f] of Object.entries(options.always ?? {})) standing(name, f);
+  for (const [name, f] of Object.entries(options.always ?? {})) add(name, f as Maker);
   for (const [name, f] of Object.entries(options.can ?? {})) add(name, f as Maker);
   for (const [name, f] of Object.entries(options.knows ?? {})) {
-    add(name, (typeof f === "string" ? know(name, f) : f) as Maker);
+    const maker = (typeof f === "string" ? know(name, f) : f) as Maker;
+    if (maker.made.how !== "know") problems.push(`${name} is not reference text; what the agent looks up or asks for belongs in needs, can or always`);
+    add(name, maker);
   }
 
-  const { first = 800, again = 6000, limit = 15000, quiet = 9000, nudges = 2 } = options.pace ?? {};
   const spec: core.Agent = {
     role: options.role,
+    opening: options.opening ?? "",
     facts: facts.map((make) => make()),
     can: Object.keys(options.can ?? {}),
-    always,
+    always: Object.keys(options.always ?? {}),
     guidance: options.guidance ?? [],
     human: options.human ?? false,
     bare: options.bare ?? false,
-    pace: { first, again, limit, quiet, nudges },
+    pace: { ...chatPace, ...options.pace },
     fillers: options.fillers ?? ["One moment.", "Let me see.", "Just a second."],
     fallback: options.fallback ?? "Sorry, I missed that. Could you say it again?",
   };
-  const all = [...new Set([...problems, ...core.agentProblems(spec)])];
+  // The author has never heard of `payAgreed`; it stands for the confirm line of `pay`.
+  const found = () => core.agentProblems(spec).map((problem) =>
+    problem.replaceAll(/[\p{L}\p{N}_]+/gu, (word) => agreements.get(word) ?? word),
+  );
+  // With the names wrong, anything else there is to say would be about the wrong facts.
+  const all = [...new Set(problems.length > 0 ? problems : found())];
   if (all.length > 0) throw new Error(`penny: this agent cannot start:\n- ${all.join("\n- ")}`);
-  return { spec, makers };
+  return { spec, makers, pace: options.pace ?? {} };
 }
 
-/** `"Move {visit}?"` as words and values. */
-export function lineOf(template: string): core.Line {
+/** What is needed as a matter of course: the model's judgement where it was asked for that, and
+ * otherwise at least the person's own words. */
+const trustOf = (made: Made): core.Trust => {
+  if (made.how === "ask" && made.guess) return "assumed";
+  return made.how === "confirm" && made.button ? "verified" : "heard";
+};
+
+/** `"Move {visit}?"` as words and values. The name of an `either` stands for all of its facts. */
+function lineOf(template: string, needs: Needs): core.Line {
   return template
     .split(/(\{[^{}]*\})/)
     .filter((part) => part !== "")
-    .map((part): core.Piece =>
-      part.startsWith("{") ? { kind: "value", fact: part.slice(1, -1).trim() } : { kind: "words", text: part },
-    );
+    .map((part): core.Piece => {
+      if (!part.startsWith("{")) return { kind: "words", text: part };
+      const name = part.slice(1, -1).trim();
+      const need = needs[name];
+      const facts = need !== undefined && "ways" in need ? need.ways.flatMap((way) => Object.keys(way)) : [name];
+      return { kind: "value", facts: [...new Set(facts)] };
+    });
 }
 
 /* Turning application values into core values and back. */
 
 export const encode = (value: unknown): string => JSON.stringify(value) ?? "null";
 
-const whole = (value: unknown): number | null =>
-  typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+/** Numbers are compared in ten-thousandths, so that 0.1 + 0.2 is no surprise. */
+const fixed = (value: unknown): number | null => {
+  if (typeof value !== "number") return null;
+  const scaled = Math.round(value * 10_000);
+  return Number.isSafeInteger(scaled) && scaled / 10_000 === value ? scaled : null;
+};
+
+const limitOf = (limit: number): number => {
+  const scaled = fixed(limit);
+  if (scaled === null) throw new Error(`penny: ${limit} cannot be a limit; use at most four decimals`);
+  return scaled;
+};
 
 const spoken = (value: unknown): string => {
   if (typeof value === "string") return value;
@@ -391,33 +486,36 @@ const spoken = (value: unknown): string => {
   return encode(value);
 };
 
+/** Marks a stored list of choices, so that an empty one is still a list of choices. */
+const listed = "penny:choices";
+
 /** @internal */
 export function valueOf(value: unknown, text?: (value: any) => string): core.Value {
   if (value instanceof Choices) {
-    const items = value.items.map((i) => ({ data: encode(i.value), text: i.text, number: whole(i.value) }));
-    const texts = new Set(items.map((i) => i.text));
-    if (texts.size < items.length) throw new Error("two choices read the same, so nobody could tell them apart");
-    const text = items.length === 0 ? "none" : items.map((i) => i.text).join(", ");
-    return { data: encode(items.map((i) => i.data)), text, number: null, items };
+    const items = value.items.map((i) => ({ data: encode(i.value), text: i.text, number: fixed(i.value) }));
+    if (new Set(items.map((i) => i.text)).size < items.length || items.some((i) => i.text === "")) {
+      throw new Error("two choices read the same, or one has no text, so nobody could tell them apart");
+    }
+    const all = items.length === 0 ? "none" : items.map((i) => i.text).join(", ");
+    return { data: encode({ [listed]: value.items }), text: text ? text(value) : all, number: null, items };
   }
-  return { data: encode(value), text: (text ?? spoken)(value), number: whole(value), items: [] };
+  return { data: encode(value), text: (text ?? spoken)(value), number: fixed(value), items: [] };
 }
+
+const decode = (data: string): unknown => {
+  const value: unknown = JSON.parse(data);
+  return typeof value === "object" && value !== null && listed in value ? new Choices(value[listed] as []) : value;
+};
 
 /** @internal The arguments of `do`, from the values that the core says it may use. */
 export function valuesOf(needs: Needs, inputs: readonly core.Input[]): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  for (const [name, need] of Object.entries(needs)) {
-    if ("ways" in need) {
-      values[name] = true;
-      continue;
-    }
-    const input = inputs.find((i) => i.fact === name);
-    if (input === undefined) continue;
-    values[name] = input.value.items.length > 0
-      ? new Choices(input.value.items.map((i) => ({ value: JSON.parse(i.data), text: i.text })))
-      : JSON.parse(input.value.data);
-  }
-  return values;
+  const known = new Map(inputs.map((i) => [i.fact, i.value.data]));
+  const pickOut = (names: readonly string[]): Record<string, unknown> =>
+    Object.fromEntries(names.flatMap((n) => (known.has(n) ? [[n, decode(known.get(n)!)]] : [])));
+  const labels = Object.entries(needs).flatMap(([name, need]) =>
+    "ways" in need ? [[name, pickOut(need.ways.flatMap((way) => Object.keys(way)))]] : [],
+  );
+  return { ...pickOut(Object.keys(needs)), ...Object.fromEntries(labels) };
 }
 
 /** @internal */

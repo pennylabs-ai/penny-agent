@@ -40,7 +40,7 @@ def Agent.notable (a : Agent) : List String :=
 def Agent.lookups (a : Agent) : List String :=
   a.facts.filterMap fun f =>
     match f.how with
-    | .run act _ _ _ _ => if act then none else some (f.name ++ ": " ++ f.about)
+    | .run w => if w.act || f.secret then none else some (f.name ++ ": " ++ f.about)
     | _ => none
 
 /-- How to hold a conversation. Every agent gets this unless it is `bare`. -/
@@ -83,13 +83,17 @@ def Known.brief (k : Known) (f : Fact) : String :=
   else if k.value.items.isEmpty then f.name ++ ": " ++ k.value.text
   else f.name ++ ", choices: " ++ ", ".intercalate (k.value.items.map fun i => "\"" ++ i.text ++ "\"")
 
+/-- What has been done is listed by itself, and what has been told can be read above. -/
+def Fact.listed (f : Fact) : Bool :=
+  match f.how with
+  | .say _ => false
+  | .confirm _ _ => false
+  | _ => !f.acts
+
 def knownLines (a : Agent) (s : State) : List String :=
   s.known.reverse.filterMap fun k =>
     match a.find k.fact with
-    | some f =>
-      match f.how with
-      | .say _ _ _ => none
-      | _ => some (k.brief f)
+    | some f => if f.listed then (look s.known k.fact).map fun k => k.brief f else none
     | none => none
 
 /-- Reference text that has been unlocked. -/
@@ -108,7 +112,7 @@ def Todo.describe (a : Agent) (t : Todo) : Option String :=
   | .ask fact => some ("You still need " ++ a.aboutOf fact ++ ".")
   | .fix fact reason =>
     some (a.aboutOf fact ++ " did not work out: " ++ reason ++ ". Check the details with them.")
-  | .busy fact => some (a.aboutOf fact ++ " is on its way.")
+  | .busy fact => if a.isConfirm fact then none else some (a.aboutOf fact ++ " is on its way.")
   | .stuck fact reason => some (a.aboutOf fact ++ " is not possible: " ++ reason ++ ".")
   | .start _ => none
   | .tell _ => none
@@ -121,33 +125,57 @@ def wantLines (a : Agent) (s : State) : List String :=
 def Question.text (q : Question) (s : State) : String :=
   ((s.talk.find? fun t => t.id == q.turn).map fun t => t.text).getD ""
 
-def questionLines (s : State) : List String :=
+def questionLines (a : Agent) (s : State) : List String :=
   match s.question with
   | none => []
   | some q =>
     ["The engine asked them: \"" ++ q.text s ++ "\"",
-     if q.replied then
-       "Whether they agreed is read separately. If they did, the engine goes ahead and you are not heard. So never say that it is done. If they said something else, respond to that; the engine repeats its question."
-     else "They have not answered yet."]
+     if !q.replied then "They have not answered yet."
+     else if a.wantsButton q.fact then
+       "Only the button on their screen counts as a yes. If they agreed in words, ask them to press it. The engine repeats its question."
+     else
+       "Whether they agreed is read separately. If they did, the engine goes ahead and you are not heard. So never say that it is done. If they said something else, respond to that; the engine repeats its question."]
 
-def lullLines (s : State) : List String :=
-  if !s.lull then []
-  else if s.leaving then ["They have been silent for too long. Say goodbye in one sentence."]
-  else ["They have been silent for a while. Check in with one short sentence."]
+/-- What we have stopped asking about. -/
+def shelvedLines (a : Agent) (s : State) : List String :=
+  a.facts.filterMap fun f =>
+    if !f.confirms then none
+    else if refusedLine f s then
+      some ("They said no to: " ++ f.about ++ ". Leave it, and note want only if they ask for it after all.")
+    else if wornLine f s then
+      some ("They were asked three times and gave no clear answer: " ++ f.about
+        ++ ". Leave it, and note want if they do want it.")
+    else none
+
+/-- Why the model gets a turn although they have not said anything new. -/
+def turnLines (s : State) : List String :=
+  if s.lull then
+    if s.leaving then ["They have been silent for too long. Say goodbye in one sentence."]
+    else ["They have been silent for a while. Check in with one short sentence."]
+  else if s.unread then []
+  else
+    match s.talk.getLast? with
+    | none => []
+    | some t =>
+      if t.who == .person then []
+      else if t.hearing == .cut then
+        ["A noise interrupted you, and they have not said anything. Finish what you were saying."]
+      else
+        ["They have not said anything since you last spoke. Tell them what is new here, without repeating yourself. If you have already asked for what is missing, do not ask again, but list it under asked. If they told you something that is not noted yet, note it now. If there is nothing to add, say nothing."]
 
 /-- One more answer, and the engine asks for a yes. -/
 def closingLines (a : Agent) (s : State) : List String :=
   match missing a s with
-  | [_] =>
-    if s.wants.any fun w => ((a.find w).map fun f => f.allNeeds.any fun g =>
-        g.any fun n => ((a.find n.fact).map fun x => x.agrees).getD false).getD false then
+  | [last] =>
+    let next := (s.wants.find? fun w => !(plan a s w).any Todo.isStuck).bind fun w => a.find w
+    let needs := ((next.map fun f => f.allNeeds).getD []).flatMap fun group => group.map fun n => n.fact
+    if needs.contains last && needs.any a.isConfirm then
       ["Once you have that, the engine reads everything back and asks for their yes. Do not ask for it yourself."]
     else []
   | _ => []
 
 def deedLine (a : Agent) (d : Deed) : String :=
-  if ((a.find d.fact).map fun f => f.secret).getD true then a.aboutOf d.fact
-  else a.aboutOf d.fact ++ ": " ++ d.value.text
+  if a.isSecret d.fact then a.aboutOf d.fact else a.aboutOf d.fact ++ ": " ++ d.value.text
 
 def situation (a : Agent) (s : State) : String :=
   "\n\n".intercalate
@@ -155,7 +183,8 @@ def situation (a : Agent) (s : State) : String :=
       ++ section_ "You may now use:" (openLines a s)
       ++ section_ "Done:" (s.deeds.map (deedLine a))
       ++ section_ "What-if results:" s.asides
-      ++ section_ "Now:" (wantLines a s ++ closingLines a s ++ questionLines s ++ lullLines s)
+      ++ section_ "Now:"
+          (wantLines a s ++ shelvedLines a s ++ closingLines a s ++ questionLines a s ++ turnLines s)
       ++ section_ "Correct this from your last note:" s.refused)
 
 def message (t : Turn) : Message :=
@@ -164,17 +193,16 @@ def message (t : Turn) : Message :=
       | .cut => t.text ++ " … [interrupted]"
       | _ => t.text }
 
-/-- What they said since the question, if anything, for a separate reading. -/
-def exchange (s : State) : Option Exchange :=
-  match s.question with
-  | none => none
-  | some q =>
-    if q.replied && s.unread then
-      some
-        { question := q.text s
-          reply := " ".intercalate
-            ((s.talk.filter fun t => t.who == .person && q.turn < t.id).map fun t => t.text) }
-    else none
+/-- The question that their latest words may answer, if they did not have to press a button. -/
+def answered (a : Agent) (s : State) : Option Question :=
+  s.question.bind fun q =>
+    if q.replied && s.unread && !a.wantsButton q.fact then some q else none
+
+/-- The question and what they said since, for a separate reading. -/
+def Question.exchange (q : Question) (s : State) : Exchange :=
+  { question := q.text s
+    reply := " ".intercalate
+      ((s.talk.filter fun t => t.answers q.turn).map fun t => t.text) }
 
 def brief (a : Agent) (s : State) : Prompt :=
   { system := a.system

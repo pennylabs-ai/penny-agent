@@ -12,6 +12,9 @@ export const mod = (a: number, b: number): number => (b === 0 ? a : a % b);
 /** Lower-cases ASCII letters only, as Lean's `String.toLower` does. */
 export const lower = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
+/** `hay` contains `needle`. Unlike with `includes`, nothing contains the empty text. */
+export const has = (hay: string, needle: string): boolean => needle !== "" && hay.includes(needle);
+
 export const mapSome = <A, B>(a: A | null, f: (a: A) => B | null): B | null =>
   a === null ? null : f(a);
 
@@ -32,6 +35,12 @@ export function filterMap<A, B>(as: readonly A[], f: (a: A) => B | null): readon
     if (b !== null) out.push(b);
   }
   return out;
+}
+
+/** The items before the first one that fails the test. */
+export function takeWhile<A>(as: readonly A[], f: (a: A) => boolean): readonly A[] {
+  const end = as.findIndex((a) => !f(a));
+  return end < 0 ? as : as.slice(0, end);
 }
 
 /** Structural equality on core values: plain JSON data without `undefined`. */

@@ -30,6 +30,10 @@ def Todo.isStuck : Todo → Bool
   | .stuck _ _ => true
   | _ => false
 
+def Todo.isStart : Todo → Bool
+  | .start _ => true
+  | _ => false
+
 /-- What it asks for, if it is a job for the model. -/
 def Todo.asks : Todo → Option String
   | .ask fact => some fact
@@ -42,37 +46,29 @@ def Fact.holds (f : Fact) (s : State) : Bool :=
   | .know _ => f.ready s.known
   | _ => (look s.known f.name).isSome
 
-def Agent.isOnce (a : Agent) (fact : String) : Bool :=
-  ((a.find fact).map fun f => f.once).getD false
-
-def Agent.isAct (a : Agent) (fact : String) : Bool :=
-  ((a.find fact).map fun f => f.acts).getD false
-
-/-- The inputs without the yeses that were used up. -/
+/-- The inputs without the yeses, which are used up. -/
 def lasting (a : Agent) (inputs : List Input) : List Input :=
-  inputs.filter fun i => !a.isOnce i.fact
-
-/-- Someone can still give another value for it. -/
-def Fact.open (f : Fact) : Bool :=
-  match f.how with
-  | .ask => true
-  | .infer => true
-  | .pick _ => true
-  | _ => false
+  inputs.filter fun i => !a.isConfirm i.fact
 
 /-- We know it, but not as it has to be. -/
 def Fact.unfit (f : Fact) (v : Value) : Todo :=
-  let reason := if f.secret then "it is not what it has to be" else "it is " ++ v.text
-  if f.open then .fix f.name reason else .stuck f.name reason
+  if f.open then .fix f.name (if f.secret then "that will not do" else "it cannot be " ++ v.text)
+  else .stuck f.name (if f.secret then "it is not what it has to be" else "it is " ++ v.text)
 
-/-- What stands between a line and its being heard and agreed to. -/
-def todoLine (f : Fact) (agree : Bool) (s : State) : List Todo :=
+/-- They said no to exactly this. -/
+def refusedLine (f : Fact) (s : State) : Bool :=
+  s.declined.any fun q => q.fact == f.name && current q.inputs s.known
+
+/-- We have asked for exactly this three times. -/
+def wornLine (f : Fact) (s : State) : Bool :=
+  3 ≤ (s.asked.filter fun q => q.fact == f.name && current q.inputs s.known).length
+
+/-- What stands between a line and its being heard and, if it is a question, agreed to. -/
+def todoLine (f : Fact) (s : State) : List Todo :=
   if s.talk.any (fun t => t.line == some f.name && t.hearing == .saying) then [.busy f.name]
   else if (s.question.map fun q => q.fact == f.name).getD false then [.busy f.name]
-  else if agree && s.declined.any (fun q => q.fact == f.name && current q.inputs s.known) then
-    [.stuck f.name "they said no"]
-  else if agree
-      && 3 ≤ (s.asked.filter fun q => q.fact == f.name && current q.inputs s.known).length then
+  else if f.confirms && refusedLine f s then [.stuck f.name "they said no"]
+  else if f.confirms && wornLine f s then
     [.stuck f.name "we asked three times and got no clear answer"]
   else [.tell f.name]
 
@@ -81,17 +77,52 @@ def running (f : Fact) (s : State) : Bool :=
   s.runs.any fun r =>
     r.fact == f.name && !r.aside && !r.late && (f.acts || current r.inputs s.known)
 
-/-- Work that has failed: why it cannot simply go ahead. -/
-def blocked (a : Agent) (f : Fact) (tries : Nat) (s : State) : List Todo :=
+/-- The attempts that count against the limit. If the author gave one, a "no" counts too, and so
+does work that is still on its way, or else several at once could get around it. -/
+def attempts (f : Fact) (w : Work) (s : State) : Nat :=
   let failed := s.failures.filter fun x => x.fact == f.name
-  if f.acts && failed.any (fun x => x.broke) then
+  if w.tries.isSome then
+    failed.length + (s.runs.filter fun r => r.fact == f.name && !r.late).length
+  else (failed.filter fun x => x.broke).length
+
+def Work.limitOfTries (w : Work) : Nat := w.tries.getD 3
+
+/-- Work that has failed: why it cannot simply go ahead. -/
+def blocked (a : Agent) (f : Fact) (w : Work) (s : State) : List Todo :=
+  let failed := s.failures.filter fun x => x.fact == f.name
+  if w.act && failed.any (fun x => x.broke) then
     [.stuck f.name "we cannot tell whether it went through, so it must not be done again"]
-  else if tries ≤ failed.length then
-    [.stuck f.name (((failed.getLast?).map fun x => x.reason).getD "it cannot be done")]
+  else if w.limitOfTries ≤ attempts f w s then
+    if failed.length < w.limitOfTries then [.busy f.name]
+    else [.stuck f.name (((failed.getLast?).map fun x => x.reason).getD "it cannot be done")]
   else
     match failed.find? fun x => !x.broke && !x.again && current (lasting a x.inputs) s.known with
     | some x => [.fix f.name x.reason]
     | none => []
+
+/-- Why nothing needs to be planned for work: it is being done, or it cannot be done. -/
+def settledWork (a : Agent) (f : Fact) (s : State) : List Todo :=
+  match f.how with
+  | .run w => if running f s then [.busy f.name] else blocked a f w s
+  | _ => []
+
+/-- The last thing to do for `f`, once everything it needs is there. -/
+def finalStep (f : Fact) (s : State) : List Todo :=
+  match f.how with
+  | .ask => [.ask f.name]
+  | .infer => [.ask f.name]
+  | .pick _ => [.ask f.name]
+  | .run _ => [.start f.name]
+  | .say _ => todoLine f s
+  | .confirm _ _ => todoLine f s
+  | .know _ => []
+  | .given => [.stuck f.name "only the application can supply it"]
+
+/-- The first way to `name` that is not hopeless, or else the first. -/
+def bestWay (name : String) (ways : List (List Todo)) : List Todo :=
+  match ways.find? fun way => !way.any Todo.isStuck with
+  | some way => way
+  | none => ways.head?.getD [.stuck name "it can never be done"]
 
 /-- What has to happen before `name` is known. Empty when nothing has to. `fuel` bounds the depth;
 the number of facts is always enough, because `needs` has no cycles. -/
@@ -102,34 +133,21 @@ def todo (a : Agent) (s : State) : Nat → String → List Todo
     | none => [.stuck name "there is no such fact"]
     | some f =>
       if f.holds s then [] else
-      let stop :=
-        match f.how with
-        | .run _ _ _ tries _ => if running f s then [.busy name] else blocked a f tries s
-        | _ => []
+      let stop := settledWork a f s
       if !stop.isEmpty then stop else
       let first := f.allNeeds.flatMap fun group =>
         if group.any fun n => n.holds s.known then [] else
-        let ways := group.map fun n =>
+        bestWay name (group.map fun n =>
           match look s.known n.fact, a.find n.fact with
           | some k, some g => [g.unfit k.value]
-          | _, _ => todo a s fuel n.fact
-        match ways.find? fun way => !way.any Todo.isStuck with
-        | some way => way
-        | none => ways.head?.getD [.stuck name "it can never be done"]
-      if !first.isEmpty then first else
-      match f.how with
-      | .ask => [.ask name]
-      | .infer => [.ask name]
-      | .pick _ => [.ask name]
-      | .run _ _ _ _ _ => [.start name]
-      | .say _ agree _ => todoLine f agree s
-      | .know _ => []
-      | .given => [.stuck name "only the application can supply it"]
+          | _, _ => todo a s fuel n.fact)
+      if !first.isEmpty then first else finalStep f s
 
 def Agent.depth (a : Agent) : Nat := a.facts.length + 1
 
+/-- Everything that has to happen next for `name`, each thing once. -/
 def plan (a : Agent) (s : State) (name : String) : List Todo :=
-  todo a s a.depth name
+  (todo a s a.depth name).foldl (fun all t => if all.any fun x => x == t then all else all ++ [t]) []
 
 /-- What we are working on: the most recent want that can still be had. -/
 def focus (a : Agent) (s : State) : List Todo :=
@@ -138,5 +156,16 @@ def focus (a : Agent) (s : State) : List Todo :=
 /-- What the model should get from the person. -/
 def missing (a : Agent) (s : State) : List String :=
   (focus a s).filterMap Todo.asks
+
+/-- What we are waiting for in order to go on with something they want. -/
+def awaited (a : Agent) (s : State) (fact : String) : Bool :=
+  s.wants.any fun w => (plan a s w).any fun x => x == .busy fact
+
+/-- They will not say yes to it, for now. -/
+def refused (a : Agent) (s : State) (want : String) : List String :=
+  (plan a s want).filterMap fun t =>
+    match t with
+    | .stuck fact _ => if a.isConfirm fact then some fact else none
+    | _ => none
 
 end Penny

@@ -1,11 +1,11 @@
-import {
-  act, agent, ask, atLeast, atMost, either, given, guessed, infer, lookup, number, verified,
-} from "../src/index.ts";
+import { act, agent, ask, atLeast, atMost, either, infer, lookup, number } from "../src/index.ts";
 
 /** Stands in for a CRM and an order system. */
 export const makeOffice = () => ({
   leads: [] as { email: string; need: string }[],
   orders: [] as { seats: number; monthly: number; discount: number; email: string; key: string }[],
+  /** Rings a manager. This one always says no. */
+  approve: async (_: { seats: number; discount: number }): Promise<boolean> => false,
 });
 
 export const makeSeller = (office = makeOffice()) => {
@@ -15,20 +15,25 @@ export const makeSeller = (office = makeOffice()) => {
   const need = infer("what they want to achieve, in one sentence");
 
   const quote = lookup("the price for a number of seats", {
-    needs: { seats: atLeast(seats, 1) },
+    needs: { seats: [atLeast(seats, 1), atMost(seats, 5000)] },
     do: ({ seats }) => ({ seats, monthly: seats * (seats >= 100 ? 9 : 12) }),
     text: (q) => `$${q.monthly} a month for ${q.seats} seats`,
   });
 
-  /** Only your own code can set this, for example when a manager taps "approve". */
-  const approval = given<true>("a manager's approval of the discount");
+  /** It covers exactly this discount for exactly these seats. If either changes, so does this. */
+  const approval = lookup("a manager's approval of the discount", {
+    needs: { seats, discount },
+    wait: "That needs a manager's approval. Give me a minute.",
+    limit: 10 * 60_000,
+    do: (deal) => office.approve(deal),
+  });
 
   const order = act("place an order", {
     needs: {
       quote,
       email,
       discount,
-      allowed: either({ discount: atMost(discount, 10) }, { approval: verified(approval) }),
+      allowed: either({ approval }, { discount: atMost(discount, 10) }),
     },
     confirm: "That is {quote}, with {discount} percent off, and the invoice goes to {email}. Shall I place the order?",
     wait: "Placing your order.",
@@ -39,13 +44,12 @@ export const makeSeller = (office = makeOffice()) => {
     done: "Your order is in: {order}. You'll get an email in a minute.",
   });
 
-  /** Runs quietly, as soon as there is something to save. */
+  /** Saved quietly, as soon as there is something to save. */
   const lead = act("save the lead", {
-    needs: { email, need: guessed(need) },
+    needs: { email, need },
     confirm: false,
     do: ({ email, need }) => {
       office.leads.push({ email, need });
-      return true;
     },
     changes: [],
   });

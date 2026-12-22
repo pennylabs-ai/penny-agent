@@ -1,3 +1,4 @@
+import type * as core from "./core.ts";
 import type { Conversation, Output } from "./conversation.ts";
 
 /** Whatever turns text into sound: a speech provider, a phone line, a loudspeaker. */
@@ -9,21 +10,36 @@ export interface Mouth {
   speak(text: string, signal: AbortSignal): Promise<string>;
 }
 
+export interface VoiceHooks extends Pick<Output, "handoff" | "leave"> {
+  /** The mouth failed. An agent without a voice cannot go on, so the conversation has been ended. */
+  broken?(error: unknown): void;
+}
+
+/** The pace of a phone call, where every second of silence counts. */
+export const voicePace: core.Pace = { first: 800, again: 6000, limit: 15_000, quiet: 9000, nudges: 2 };
+
 /**
  * Plays a conversation aloud. The ears are up to you: call `speaking`, `maybe` and `said` on the
  * conversation when your speech recognition hears that someone starts, pauses and finishes.
  */
 export class Voice implements Output {
+  readonly pace = voicePace;
+  readonly handoff?: (reason: string) => void;
   readonly #mouth: Mouth;
-  readonly #hooks: Pick<Output, "handoff" | "leave">;
+  readonly #hooks: VoiceHooks;
   #conversation: Conversation | undefined;
-  #queue: { readonly id: number; parts: string[]; heard: string; closed: boolean }[] = [];
+  /** What is still to be spoken, in this order. The first is being spoken. */
+  #queue: { readonly id: number; readonly text: string }[] = [];
+  /** What has been heard of every utterance that may still go on. */
+  readonly #heard = new Map<number, string>();
+  readonly #closed = new Set<number>();
   #playing: AbortController | undefined;
   #leaving = false;
 
-  constructor(mouth: Mouth, hooks: Pick<Output, "handoff" | "leave"> = {}) {
+  constructor(mouth: Mouth, hooks: VoiceHooks = {}) {
     this.#mouth = mouth;
     this.#hooks = hooks;
+    if (hooks.handoff) this.handoff = (reason) => hooks.handoff?.(reason);
   }
 
   /** Tells the voice which conversation to report to. */
@@ -33,28 +49,23 @@ export class Voice implements Output {
   }
 
   say(id: number, text: string): void {
-    const utterance = this.#queue.find((u) => u.id === id);
-    if (utterance) utterance.parts.push(text);
-    else this.#queue.push({ id, parts: [text], heard: "", closed: false });
+    this.#queue.push({ id, text });
     void this.#play();
   }
 
   close(id: number): void {
-    const utterance = this.#queue.find((u) => u.id === id);
-    if (utterance) utterance.closed = true;
-    void this.#play();
+    if (this.#queue.some((part) => part.id === id)) this.#closed.add(id);
+    else this.#heard.delete(id);
   }
 
   hush(): void {
-    if (this.#playing) {
-      this.#playing.abort();
-      return; // `#play` reports what was heard as soon as the mouth has stopped.
-    }
-    this.#drop();
-  }
-
-  handoff(reason: string): void {
-    this.#hooks.handoff?.(reason);
+    // What was not spoken yet is dropped at once. The words that are being spoken are reported when
+    // the mouth has stopped, and by then there may be something new to say.
+    const current = this.#playing ? this.#queue[0] : undefined;
+    const dropped = new Set(this.#queue.map((part) => part.id));
+    this.#queue = current ? [current] : [];
+    this.#playing?.abort();
+    for (const id of dropped) if (id !== current?.id) this.#stopped(id);
   }
 
   leave(): void {
@@ -62,36 +73,50 @@ export class Voice implements Output {
     void this.#play();
   }
 
-  #drop(): void {
-    const dropped = this.#queue;
-    this.#queue = [];
-    for (const { id, heard } of dropped) this.#conversation?.cut(id, heard);
+  #stopped(id: number): void {
+    const heard = this.#heard.get(id) ?? "";
+    this.#forget(id);
+    this.#conversation?.cut(id, heard);
+  }
+
+  #forget(id: number): void {
+    this.#heard.delete(id);
+    this.#closed.delete(id);
   }
 
   async #play(): Promise<void> {
     if (this.#playing) return;
-    const utterance = this.#queue[0];
-    if (utterance === undefined) {
+    const part = this.#queue[0];
+    if (part === undefined) {
       if (this.#leaving) this.#hooks.leave?.();
       this.#leaving = false;
       return;
     }
-    const text = utterance.parts.shift();
-    if (text === undefined) {
-      if (!utterance.closed) return;
-      this.#queue.shift();
-      this.#conversation?.heard(utterance.id);
-      return this.#play();
-    }
+    const { id, text } = part;
     const playing = new AbortController();
     this.#playing = playing;
+    let heard = "";
     try {
-      utterance.heard += await this.#mouth.speak(text, playing.signal);
-    } catch {
-      playing.abort(); // The mouth is broken: nothing more was heard.
+      heard = await this.#mouth.speak(text, playing.signal);
+    } catch (error) {
+      // If it was told to stop, this is how it did, and we take it that nothing more was heard.
+      if (!playing.signal.aborted) return this.#broke(error);
     }
     this.#playing = undefined;
-    if (playing.signal.aborted) this.#drop();
+    this.#queue.shift();
+    this.#heard.set(id, (this.#heard.get(id) ?? "") + heard);
+    if (playing.signal.aborted) this.#stopped(id);
+    else if (!this.#queue.some((next) => next.id === id)) {
+      if (this.#closed.has(id)) this.#forget(id);
+      this.#conversation?.heard(id);
+    }
     return this.#play();
+  }
+
+  #broke(error: unknown): void {
+    this.#queue = [];
+    this.#conversation?.end();
+    if (this.#hooks.broken) this.#hooks.broken(error);
+    else console.error("penny: the voice failed, so the conversation was ended:", error);
   }
 }

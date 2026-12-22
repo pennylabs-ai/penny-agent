@@ -10,10 +10,10 @@ them, in words for the author. An agent with problems is not started.
 namespace Penny
 
 def Line.facts (line : Line) : List String :=
-  line.filterMap fun p =>
+  line.flatMap fun p =>
     match p with
-    | .value fact => some fact
-    | .words _ => none
+    | .value facts => facts
+    | .words _ => []
 
 /-- `fact` can be reached from its own needs. -/
 def circular (a : Agent) : Nat → List String → String → Bool
@@ -47,51 +47,73 @@ def needProblems (a : Agent) (f : Fact) : List String :=
           if g.best.covers n.trust then none
           else some (f.name ++ " needs " ++ n.fact ++ " to be more certain than it can ever be")
 
-/-- A line may only use values that are certain to be there when it is spoken. -/
-def lineProblems (f : Fact) (what : String) (line : Line) (more : List String) : List String :=
-  let sure := more ++ f.allNeeds.filterMap fun group =>
-    match group with
-    | [n] => some n.fact
-    | _ => none
-  (Line.facts line).filterMap fun fact =>
-    if sure.contains fact then none
-    else some ("the " ++ what ++ " of " ++ f.name ++ " uses {" ++ fact ++ "}, which it does not need")
+/-- A line may only use values that are certain to be there when it is spoken, and no secrets. -/
+def lineProblems (a : Agent) (f : Fact) (what : String) (line : Line) (more : List String) :
+    List String :=
+  line.flatMap fun p =>
+    match p with
+    | .words _ => []
+    | .value facts =>
+      let sure := facts.any (more.contains ·)
+        || f.allNeeds.any fun group => !group.isEmpty && group.all fun n => facts.contains n.fact
+      let label := "{" ++ " or ".intercalate facts ++ "}"
+      (if sure then []
+        else ["the " ++ what ++ " of " ++ f.name ++ " uses " ++ label ++ ", which it does not need"])
+      ++ facts.filterMap fun fact =>
+          if ((a.find fact).map fun g => g.secret).getD false then
+            some ("the " ++ what ++ " of " ++ f.name ++ " says {" ++ fact ++ "}, which is secret")
+          else none
 
-def Agent.howOf (a : Agent) (fact : String) : Option How :=
-  (a.find fact).map fun f => f.how
-
-/-- What a yes covers has to be said: whatever the person told us or picked, and the work uses. -/
+/-- What a yes covers has to be said: whatever the person told us or picked, or the model worked out,
+and the work uses. -/
 def consentProblems (a : Agent) (f : Fact) (line : Line) : List String :=
   f.needed.filterMap fun fact =>
-    match a.howOf fact with
-    | some .ask =>
-      if (Line.facts line).contains fact then none
+    match a.find fact with
+    | none => none
+    | some g =>
+      if !g.open || g.secret || (Line.facts line).contains fact then none
       else some (f.name ++ " asks for a yes without mentioning {" ++ fact ++ "}")
-    | some (.pick _) =>
-      if (Line.facts line).contains fact then none
-      else some (f.name ++ " asks for a yes without mentioning {" ++ fact ++ "}")
-    | _ => none
+
+/-- The yes has to be about everything that the work is done with. -/
+def coverProblems (a : Agent) (f : Fact) : List String :=
+  (f.needed.filterMap a.find).flatMap fun c =>
+    if !c.confirms then []
+    else f.needed.filterMap fun fact =>
+      if fact == c.name || c.needed.contains fact then none
+      else some (f.name ++ " needs " ++ fact ++ ", which " ++ c.name ++ " is not about")
+
+def workProblems (a : Agent) (f : Fact) (w : Work) : List String :=
+  lineProblems a f "wait line" w.wait []
+    ++ lineProblems a f "done line" w.done [f.name]
+    ++ (if w.tries == some 0 then [f.name ++ " may never be tried"] else [])
+    ++ (if w.limit == some 0 then [f.name ++ " has no time to finish"] else [])
+    ++ (if w.act || w.done.isEmpty then []
+        else [f.name ++ " only looks something up, so it has no done line"])
+    ++ coverProblems a f
+    ++ (w.changes.getD []).filterMap fun x =>
+        if (a.find x).isSome then none
+        else some (f.name ++ " changes " ++ x ++ ", which does not exist")
+
+def emptyLine (f : Fact) (line : Line) : List String :=
+  if line.isEmpty then [f.name ++ " has nothing to say"] else []
 
 def howProblems (a : Agent) (f : Fact) : List String :=
   match f.how with
-  | .run act wait done tries changes =>
-    lineProblems f "wait line" wait []
-      ++ lineProblems f "done line" done [f.name]
-      ++ (if tries == 0 then [f.name ++ " may never be tried"] else [])
-      ++ (if act || done.isEmpty then [] else [f.name ++ " only looks something up, so it has no done line"])
-      ++ (changes.getD []).filterMap fun x =>
-          if (a.find x).isSome then none
-          else some (f.name ++ " changes " ++ x ++ ", which does not exist")
-  | .say line agree _ =>
-    lineProblems f "line" line []
-      ++ (if line.isEmpty then [f.name ++ " has nothing to say"] else [])
-      ++ (if agree then consentProblems a f line else [])
+  | .run w => workProblems a f w
+  | .say line => lineProblems a f "line" line [] ++ emptyLine f line
+  | .confirm line _ =>
+    lineProblems a f "confirm line" line [] ++ emptyLine f line ++ consentProblems a f line
   | .pick list =>
-    match a.howOf list with
-    | some (.run _ _ _ _ _) => []
-    | some .given => []
-    | _ => [f.name ++ " picks from " ++ list ++ ", which is not something the application supplies"]
-  | .given => if f.needs.isEmpty then [] else [f.name ++ " comes from the application, so it cannot need anything"]
+    match a.find list with
+    | none => []
+    | some g =>
+      match g.how with
+      | .run _ => []
+      | .given => []
+      | _ => [f.name ++ " picks from " ++ list ++ ", which is not something the application supplies"]
+  | .given =>
+    if f.needs.isEmpty then []
+    else [f.name ++ " comes from the application, so it cannot need anything"]
   | _ => []
 
 def twice (names : List String) : List String :=

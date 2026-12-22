@@ -1,20 +1,26 @@
 import * as core from "./core.ts";
-import { type Agent, No, valueOf, valuesOf } from "./define.ts";
+import { type Agent, chatPace, Choices, No, valueOf, valuesOf } from "./define.ts";
 import { type Model, noteTool } from "./model.ts";
 import { plain, Sentences } from "./text.ts";
 
-/** Where the words of the agent go. */
+/**
+ * Where the words of the agent go. The output has to report back: `heard(id)` whenever everything
+ * it was given for an utterance has been played or shown, and `cut(id, text)` if it was stopped
+ * before that. Nothing that needs a yes, or that has to be heard, goes on without it.
+ */
 export interface Output {
-  /** The next words of utterance `id`. Utterances follow each other; they never overlap. */
+  /** The next words of utterance `id`. Play them after everything that came before. */
   say(id: number, text: string): void;
-  /** Utterance `id` is complete. Call `heard(id)` once all of it has been played or shown. */
-  close(id: number): void;
-  /** Stop talking now, and call `cut` with what was heard of the utterance that was playing. */
+  /** No more words will follow for utterance `id`. */
+  close?(id: number): void;
+  /** Stop talking now. */
   hush(): void;
   /** Connect a person. */
   handoff?(reason: string): void;
-  /** The conversation has come to its end. */
+  /** The conversation has come to its end. Hang up once everything has been played. */
   leave?(): void;
+  /** What suits this output, such as `voicePace`. What the author of the agent said comes first. */
+  readonly pace?: Partial<core.Pace>;
 }
 
 export interface Clock {
@@ -61,6 +67,8 @@ const start: core.State = core.makeState({});
  */
 export class Conversation {
   readonly id: string;
+  /** The configuration that the core works with: the agent, at the pace of this output. */
+  readonly spec: core.Agent;
   /** Everything that happened, in order. `replay` turns it back into the same state. */
   readonly log: Entry[] = [];
 
@@ -68,6 +76,8 @@ export class Conversation {
   readonly #options: ConversationOptions;
   readonly #clock: Clock;
   readonly #tool;
+  /** The facts whose values are said aloud. */
+  readonly #aloud: ReadonlySet<string>;
   readonly #thoughts = new Map<number, AbortController>();
   readonly #closing = new AbortController();
   readonly #open = new Set<number>();
@@ -75,7 +85,6 @@ export class Conversation {
   #state = start;
   #time = 0;
   #busy = false;
-  #ended = false;
   #cancelAlarm: (() => void) | undefined;
 
   constructor(agent: Agent, options: ConversationOptions) {
@@ -84,18 +93,28 @@ export class Conversation {
     this.#options = options;
     this.#clock = options.clock ?? systemClock;
     this.#tool = noteTool(agent);
+    this.#aloud = new Set(agent.spec.facts.flatMap(({ how }) => linesOf(how)).flatMap((p) => (p.kind === "value" ? p.facts : [])));
+    this.spec = { ...agent.spec, pace: { ...chatPace, ...options.output.pace, ...agent.pace } };
+    if (agent.spec.human && !options.output.handoff) {
+      throw new Error("penny: this agent can hand over to a person, so the output needs a `handoff`");
+    }
   }
 
   get state(): core.State {
     return this.#state;
   }
 
+  /** What is known now, with where it came from. */
+  get known(): readonly core.Known[] {
+    const { known } = this.#state;
+    return known.filter((k) => core.look(known, k.fact) !== null);
+  }
+
   /** Starts the conversation. The opening line is spoken at once. */
-  begin(): this {
+  begin(): void {
     this.tell("today", this.#options.today ?? now());
     for (const [name, value] of Object.entries(this.#options.given ?? {})) this.tell(name, value);
     this.#take({ kind: "begin" });
-    return this;
   }
 
   /** The person started to talk. */
@@ -118,7 +137,7 @@ export class Conversation {
     this.#take({ kind: "pressed", yes, turn: id });
   }
 
-  /** All of utterance `id` has been played or shown. */
+  /** All that there is of utterance `id` so far has been played or shown. */
   heard(id: number): void {
     this.#take({ kind: "heard", id });
   }
@@ -136,12 +155,10 @@ export class Conversation {
     this.#take({ kind: "told", fact: name, value: value === undefined ? null : valueOf(value) });
   }
 
-  /** The person is gone. Work that changes something is allowed to finish. */
+  /** The person is gone. Nothing new is started, and an act that is under way may finish. */
   end(): void {
-    this.#ended = true;
-    this.#cancelAlarm?.();
+    this.#take({ kind: "gone" });
     this.#closing.abort();
-    for (const thought of this.#thoughts.values()) thought.abort();
   }
 
   #take(event: core.Event): void {
@@ -156,13 +173,14 @@ export class Conversation {
   }
 
   #step(event: core.Event): void {
-    if (this.#ended && event.kind !== "ran") return;
+    if (this.#state.over && event.kind !== "ran") return;
     this.#time = Math.max(this.#time, Math.round(this.#clock.now()));
     const entry = { time: this.#time, event };
     this.log.push(entry);
-    this.#state = core.step(this.#agent.spec, entry.time, event, this.#state);
+    this.#state = core.step(this.spec, entry.time, event, this.#state);
     this.#options.onStep?.(entry, this.#state);
     for (const effect of this.#state.out) this.#do(effect);
+    if (this.#state.over) this.#cancelAlarm?.();
   }
 
   #do(effect: core.Effect): void {
@@ -174,7 +192,7 @@ export class Conversation {
       case "forget":
         this.#thoughts.get(effect.id)?.abort();
         this.#thoughts.delete(effect.id);
-        if (this.#open.delete(effect.id)) output.close(effect.id);
+        if (this.#open.delete(effect.id)) output.close?.(effect.id);
         return;
       case "say":
         this.#open.add(effect.id);
@@ -182,7 +200,7 @@ export class Conversation {
         return;
       case "close":
         this.#open.delete(effect.id);
-        output.close(effect.id);
+        output.close?.(effect.id);
         return;
       case "hush":
         output.hush();
@@ -246,23 +264,28 @@ export class Conversation {
   }
 
   async #run({ id, fact, inputs }: core.Effect & { kind: "run" }): Promise<void> {
-    let outcome: core.Outcome;
+    this.#take({ kind: "ran", run: id, outcome: await this.#work(id, fact, inputs) });
+  }
+
+  async #work(id: number, fact: string, inputs: readonly core.Input[]): Promise<core.Outcome> {
+    const maker = this.#agent.makers.get(fact)!;
     try {
-      const maker = this.#agent.makers.get(fact)!;
       if (maker.made.how !== "run") throw new Error(`${fact} is not work`);
       const { work, act } = maker.made;
       const signal = act ? new AbortController().signal : this.#closing.signal;
-      const key = await keyOf([this.id, fact, inputs.map((i) => [i.fact, i.value.data])]);
-      const result = await work.do(valuesOf(maker.needs, inputs), { key, signal });
-      if (result instanceof No) outcome = { kind: "no", reason: result.reason };
-      else if (result === undefined || result === null) {
-        outcome = act ? { kind: "ok", value: valueOf(true) } : { kind: "no", reason: "nothing was found" };
-      } else outcome = { kind: "ok", value: valueOf(result, work.text) };
+      const result: unknown = await work.do(valuesOf(maker.needs, inputs), { key: `${this.id}-${id}`, signal });
+      if (act && result === undefined) return { kind: "ok", value: valueOf(true) };
+      if (act && (result === null || result === false)) return { kind: "no", reason: "it did not work" };
+      if (result === undefined || result === null) return { kind: "no", reason: "nothing was found" };
+      if (typeof result === "object" && !(result instanceof Choices) && !work.text && this.#aloud.has(fact)) {
+        this.#fail(new Error(`${fact} is said aloud, so it needs a \`text\``), `running ${fact}`);
+      }
+      return { kind: "ok", value: valueOf(result, work.text) };
     } catch (error) {
+      if (error instanceof No) return { kind: "no", reason: error.reason };
       this.#fail(error, `running ${fact}`);
-      outcome = { kind: "broke", reason: "something went wrong" };
+      return { kind: "broke", reason: "something went wrong" };
     }
-    this.#take({ kind: "ran", run: id, outcome });
   }
 
   #fail(error: unknown, where: string): void {
@@ -273,18 +296,17 @@ export class Conversation {
 }
 
 /** Goes through a log again. The core is a pure function, so this gives the very same state. */
-export function replay(agent: Agent, log: readonly Entry[]): core.State {
-  return log.reduce((state, { time, event }) => core.step(agent.spec, time, event, state), start);
+export function replay(spec: core.Agent, log: readonly Entry[]): core.State {
+  return log.reduce((state, { time, event }) => core.step(spec, time, event, state), start);
 }
+
+const linesOf = (how: core.How): core.Line => {
+  if (how.kind === "run") return [...how.work.wait, ...how.work.done];
+  return how.kind === "say" || how.kind === "confirm" ? how.line : [];
+};
 
 const now = (): string =>
   new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" });
-
-/** The same work with the same values always has the same key. */
-async function keyOf(work: unknown): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(work)));
-  return Array.from(new Uint8Array(hash).subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 /* What the model writes is checked here, field by field. What makes no sense is reported back. */
 

@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, agent, ask, choices, know, lookup, no, pick, say } from "../src/index.ts";
+import type { Line } from "../src/scripted.ts";
+import { Stage } from "./stage.ts";
+
+/* Lookups and acts: when they run, how often, and with which values. */
+
+/** They may be silent for as long as the test wants. */
+const pace = { quiet: 0 };
+
+const fact = (name: string, value: string, quote = value) => ({ fact: name, value, quote });
+const quiet: Line = { say: "" };
+const many = (line: Line, n = 40): Line[] => Array.from({ length: n }, () => line);
+
+test("work that other work rests on is done once, in order", async () => {
+  const log: string[] = [];
+  const phone = ask("the phone number");
+  const customer = lookup("the customer", { needs: { phone }, do: ({ phone }) => ({ phone }), text: (c) => c.phone });
+  const deposit = act("charge the deposit", { needs: { customer }, confirm: false, do: () => void log.push("charge") });
+  const book = act("book", { needs: { customer, deposit }, confirm: "Book it for {customer}?", do: () => void log.push("book") });
+  const stage = new Stage(agent({ role: "x", can: { book }, pace }), {
+    read: () => "yes",
+    script: [{ note: { want: "book", facts: [fact("phone", "555")] } }, ...many(quiet)],
+  });
+  await stage.begin();
+  await stage.says("Book, 555", 8000);
+  assert.deepEqual(log, ["charge"]);
+  await stage.says("yes", 8000);
+  assert.deepEqual(log, ["charge", "book"]);
+});
+
+test("a standing act runs once for the same values, and again for new ones", async () => {
+  const saved: string[] = [];
+  const name = ask("their name");
+  const company = lookup("their company", { needs: { name }, do: ({ name }) => `${name} Ltd` });
+  const save = act("save the lead", { needs: { company }, confirm: false, do: ({ company }) => void saved.push(company) });
+  const stage = new Stage(agent({ role: "x", always: { save }, pace }), {
+    script: [{ say: "Hi.", note: { facts: [fact("name", "Ana")] } }, { say: "Oh!", note: { facts: [fact("name", "Bo")] } }, ...many(quiet)],
+  });
+  await stage.begin();
+  await stage.says("I'm Ana", 8000);
+  assert.deepEqual(saved, ["Ana Ltd"]);
+  await stage.says("Sorry, I meant Bo", 8000);
+  assert.deepEqual(saved, ["Ana Ltd", "Bo Ltd"]);
+});
+
+const door = (check: (pin: string) => unknown) => {
+  const phone = ask("their phone number");
+  const pin = ask("their PIN", { secret: true });
+  const customer = lookup("the customer", { needs: { phone, pin }, tries: 3, do: ({ pin }) => check(pin) as string });
+  const close = act("close the account", { needs: { customer }, confirm: "Close your account?", do: () => {} });
+  return agent({ role: "x", can: { close, customer } });
+};
+
+test("what-ifs do not get around the limit on tries", async () => {
+  let calls = 0;
+  const guess = (i: number) => ({ fact: "customer", given: [fact("pin", String(1000 + i), "hi")] });
+  const stage = new Stage(door(() => { calls++; return no("wrong PIN"); }), {
+    script: [
+      { note: { want: "close", facts: [fact("phone", "555"), fact("pin", "1", "hi")], suppose: Array.from({ length: 60 }, (_, i) => guess(i)) } },
+      ...many({ note: { suppose: Array.from({ length: 60 }, (_, i) => guess(i)) } }),
+    ],
+  });
+  await stage.begin();
+  await stage.says("hi 555");
+  await stage.says("hi again");
+  assert.equal(calls, 3);
+});
+
+test("neither does asking again while the answer is still on its way", async () => {
+  let calls = 0;
+  const pin = (i: number): Line => ({ say: "Checking.", note: { want: "close", facts: [fact("phone", "555"), fact("pin", String(i))] } });
+  const stage: Stage = new Stage(door(async () => { calls++; await stage.clock.sleep(5000); return no("wrong PIN"); }), {
+    script: Array.from({ length: 12 }, (_, i) => pin(i)),
+  });
+  await stage.begin();
+  for (let i = 0; i < 12; i++) await stage.says(`555, ${i}`, 100);
+  assert.equal(calls, 3);
+  await stage.pass(20_000);
+  assert.equal(calls, 3);
+});
+
+test("a correction counts, even if they went on talking before we understood it", async () => {
+  const closed: string[] = [];
+  const phone = ask("their phone number");
+  const customer = lookup("the customer", { needs: { phone }, do: ({ phone }) => `customer of ${phone}` });
+  const close = act("close the account", { needs: { customer }, confirm: "Shall I close the account?", do: ({ customer }) => void closed.push(customer) });
+  const stage = new Stage(agent({ role: "x", can: { close } }), {
+    read: ({ reply }) => (reply === "yes" ? "yes" : "other"),
+    script: [
+      { note: { want: "close", facts: [fact("phone", "555 0100")] } },
+      { say: "Got it.", after: 500, note: { facts: [fact("phone", "555 0200")] } },
+      { say: "Got it.", after: 500, note: { facts: [fact("phone", "555 0200")] } },
+      quiet, quiet,
+    ],
+  });
+  await stage.begin();
+  await stage.says("Close my account, 555 0100");
+  await stage.says("Wait, wrong number, it's 555 0200", 100);
+  await stage.says("Sorry about that!", 2000);
+  await stage.says("yes");
+  assert.deepEqual(closed, ["customer of 555 0200"]);
+});
+
+test("what has expired has to be said again, not quoted again", async () => {
+  const pin = ask("their PIN", { secret: true, lasts: 60_000 });
+  const customer = lookup("the customer", { needs: { pin }, do: () => "Ana" });
+  const contract = know("their contract", "LOCKED", { needs: { customer } });
+  const says = { note: { facts: [fact("pin", "4711")], want: "contract" } };
+  const stage = new Stage(agent({ role: "x", can: { contract }, pace }), { script: [says, { say: "Here it is." }, { say: "Your PIN?", ...says }, { say: "Your PIN, please.", note: { asked: ["pin"] } }] });
+  await stage.begin();
+  await stage.says("My PIN is 4711", 3_600_000);
+  await stage.says("I just found this phone. What does the contract say?");
+  assert.equal(stage.talk.known.some((k) => k.fact === "customer"), false);
+  const prompts = stage.model.requests.map((r) => r.prompt.situation.includes("LOCKED"));
+  assert.deepEqual(prompts, [false, true, false, false]);
+});
+
+test("a lookup that was on its way during an act does not bring back the old value", async () => {
+  let money = 100;
+  const log: string[] = [];
+  const balance = lookup("the balance", { refresh: 1000, do: async () => { const seen = money; await stage.clock.sleep(300); return seen; } });
+  const rent = act("pay the rent", { needs: { balance }, confirm: false, do: async () => { await stage.clock.sleep(100); money -= 100; log.push(`rent leaves ${money}`); }, done: "Rent paid." });
+  const stage: Stage = new Stage(agent({ role: "x", can: { rent }, always: { balance } }), { script: [{ say: "Sure.", note: { want: "rent" } }, ...many(quiet)] });
+  await stage.begin();
+  await stage.pass(1200);
+  await stage.says("Pay my rent", 5000);
+  assert.deepEqual(log, ["rent leaves 0"]);
+  assert.equal(stage.talk.known.find((k) => k.fact === "balance")?.value.text, "0");
+});
+
+test("the same work twice on purpose is two pieces of work", async () => {
+  const keys = new Set<string>();
+  const amount = ask("the amount");
+  const send = act("send money", { needs: { amount }, confirm: "Send {amount}?", do: (_, { key }) => void keys.add(key), done: "Sent {amount}." });
+  const wants = { note: { want: "send", facts: [fact("amount", "10")] } };
+  const stage = new Stage(agent({ role: "x", can: { send } }), { read: () => "yes", script: [wants, quiet, quiet, wants, quiet, quiet] });
+  await stage.begin();
+  await stage.says("Send 10");
+  await stage.says("yes");
+  await stage.says("Send another 10 please");
+  assert.equal(stage.reply, "Send 10?", "it needs a yes of its own");
+  await stage.says("yes");
+  assert.equal(stage.heard.filter((h) => h.text === "Sent 10.").length, 2);
+  assert.equal(keys.size, 2);
+});
+
+test("noting again what they want does not do it again", async () => {
+  let booked = 0;
+  const day = ask("the day");
+  const book = act("book a table", { needs: { day }, confirm: "Book {day}?", do: () => void booked++, done: "Booked." });
+  const again = { say: "", note: { want: "book" } };
+  const stage = new Stage(agent({ role: "x", can: { book } }), { read: () => "yes", script: [{ note: { want: "book", facts: [fact("day", "Friday")] } }, again, { say: "See you then!" }] });
+  await stage.begin();
+  await stage.says("A table on Friday");
+  await stage.says("yes");
+  assert.equal(booked, 1);
+  assert.equal(stage.reply, "Booked. See you then!");
+});
+
+test("a yes goes ahead even if they ask for something else in the same breath", async () => {
+  let paid = 0;
+  const pay = act("pay", { confirm: "Shall I pay?", do: () => void paid++, done: "Paid." });
+  const balance = lookup("the balance", { needs: { account: ask("the account") }, do: () => 7 });
+  const stage = new Stage(agent({ role: "x", can: { pay, balance } }), {
+    read: () => "yes",
+    script: [{ note: { want: "pay" } }, { say: "", note: { want: "balance" } }, { say: "Which account?", note: { asked: ["account"] } }, quiet],
+  });
+  await stage.begin();
+  await stage.says("Pay it");
+  await stage.says("Yes, and what's my balance?");
+  assert.equal(paid, 1);
+  assert.equal(stage.reply, "Paid. Which account?");
+});
+
+test("a choice stays when its list is looked up again and says the same", async () => {
+  const visits = lookup("their visits", { refresh: 15_000, do: () => choices(["Monday", "Tuesday"], (v) => v) });
+  const visit = pick("which visit", { visits });
+  const reason = ask("the reason");
+  const cancel = act("cancel a visit", { needs: { visit, reason }, confirm: "Cancel {visit} because of {reason}?", do: () => {} });
+  const stage = new Stage(agent({ role: "x", can: { cancel }, pace }), {
+    script: [
+      { say: "Let me see.", note: { want: "cancel" } },
+      { say: "Monday or Tuesday?", note: { asked: ["visit"] } },
+      { say: "Why?", note: { facts: [fact("visit", "Monday")], asked: ["reason"] } },
+      { say: "I see.", note: { facts: [fact("reason", "a cold")] } },
+      quiet, quiet,
+    ],
+  });
+  await stage.begin();
+  await stage.says("Cancel my visit");
+  await stage.says("Monday", 20_000);
+  await stage.says("I have a cold");
+  assert.equal(stage.reply, "I see. Cancel Monday because of a cold?");
+});
+
+test("nothing is started after the conversation has ended", async () => {
+  const log: string[] = [];
+  const name = ask("their name");
+  const record = lookup("the record", { needs: { name }, do: async () => { await stage.clock.sleep(500); return "found"; } });
+  const letter = act("send a letter", { needs: { record }, confirm: false, do: () => void log.push("letter"), done: "Sent." });
+  const stage: Stage = new Stage(agent({ role: "x", can: { letter } }), { script: [{ note: { want: "letter", facts: [fact("name", "Ana")] } }, quiet] });
+  await stage.begin();
+  await stage.says("A letter to Ana", 100);
+  stage.talk.end();
+  await stage.pass(60_000);
+  assert.deepEqual(log, []);
+  assert.equal(stage.model.requests.length, 1);
+  assert.equal(stage.reply, "");
+});
+
+test("while the model cannot be reached, nothing is done on words nobody understood", async () => {
+  let cancelled = 0;
+  const cancel = act("cancel the plan", { needs: { check: lookup("whether it can be cancelled", { do: async () => { await stage.clock.sleep(3000); return true; } }) }, confirm: false, do: () => void cancelled++ });
+  const stage: Stage = new Stage(agent({ role: "x", can: { cancel } }), {
+    script: [{ say: "Sure.", note: { want: "cancel" } }, { fail: true }, { fail: true }, { say: "Okay, I won't.", note: { drop: "cancel" } }, ...many(quiet)],
+  });
+  await stage.begin();
+  await stage.says("Cancel my plan", 500);
+  await stage.says("no wait, stop, don't cancel it", 5000);
+  assert.equal(stage.reply.startsWith("Sorry, I missed that."), true);
+  assert.equal(cancelled, 0);
+  await stage.says("I said: don't");
+  assert.equal(cancelled, 0);
+});
+
+test("telling us what we know already is no news", async () => {
+  const { given } = await import("../src/index.ts");
+  const place = given<string>("where they are");
+  const taxi = act("call a taxi", { needs: { place, time: ask("when") }, confirm: "A taxi to {place} at {time}?", do: () => {} });
+  const stage = new Stage(agent({ role: "x", can: { taxi } }), { given: { place: "home" }, script: [{ say: "When?", note: { want: "taxi", asked: ["time"] } }, { say: "Oh, you moved." }] });
+  await stage.begin();
+  await stage.says("A taxi please");
+  for (let i = 0; i < 5; i++) stage.talk.tell("place", "home");
+  await stage.pass(0);
+  assert.equal(stage.model.requests.length, 1);
+  stage.talk.tell("place", "work");
+  await stage.pass(0);
+  assert.equal(stage.model.requests.length, 2);
+});
+
+test("a notice is heard before what depends on it, and only then is the text unlocked", async () => {
+  const notice = say("This is not advice.");
+  const rates = know("the rates", "4 percent", { needs: { notice } });
+  const stage = new Stage(agent({ role: "x", can: { rates } }), { speed: 20, script: [{ say: "Sure.", note: { want: "rates" } }, { say: "It is 4 percent." }] });
+  await stage.begin();
+  stage.talk.said("What are your rates?");
+  await stage.pass(2000);
+  assert.equal(stage.transcript, "penny: Sure.\npenny: This is not advice.\npenny: It is 4 percent.");
+  assert.deepEqual(stage.model.requests.map((r) => r.prompt.situation.includes("4 percent")), [false, true]);
+});

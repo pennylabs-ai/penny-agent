@@ -18,8 +18,10 @@ export const text: Kind<string> = {
 export const number: Kind<number> = {
   hint: "a number in digits",
   read(written) {
-    const value = written.trim() === "" ? Number.NaN : Number(written.replaceAll(",", ""));
-    return Number.isFinite(value) ? { value, text: String(value) } : undefined;
+    // "1,250.50" is fine. "1,5" could mean two things, so it is not.
+    if (!/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(written.trim())) return undefined;
+    const value = Number(written.replaceAll(",", ""));
+    return { value, text: String(value) };
   },
 };
 

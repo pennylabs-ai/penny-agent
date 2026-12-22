@@ -139,7 +139,7 @@ test("a legal notice that was cut short is said again, in full", async () => {
   stage.talk.said("Hi");
   await stage.pass(3000);
   assert.equal(stage.heard.filter((h) => /recorded/.test(h.text)).length, 2);
-  assert.ok(stage.state.known.some((k) => k.fact === "notice"));
+  assert.ok(stage.talk.known.some((k) => k.fact === "notice"));
 });
 
 test("silence is met with a check-in, then a goodbye, all in the model's words", async () => {

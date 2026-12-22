@@ -19,7 +19,8 @@ structure Item where
   data : String
   /-- What is said aloud and shown to the model. -/
   text : String
-  /-- Set when the value is a whole number, so that `atMost` and `atLeast` can compare it. -/
+  /-- Set when the value is a number, in ten-thousandths, so that `atMost` and `atLeast` compare
+  exactly. -/
   number : Option Int := none
 deriving Repr, DecidableEq
 
@@ -28,7 +29,8 @@ structure Value where
   data : String
   /-- What is said aloud and shown to the model. -/
   text : String
-  /-- Set when the value is a whole number, so that `atMost` and `atLeast` can compare it. -/
+  /-- Set when the value is a number, in ten-thousandths, so that `atMost` and `atLeast` compare
+  exactly. -/
   number : Option Int := none
   /-- The choices, when the value is a list that a `pick` fact can choose from. -/
   items : List Item := []
@@ -60,6 +62,9 @@ There is no "not known": every test asks for something that is there. A missing 
 never open a gate. -/
 
 inductive Test
+  /-- It is known, and it is not "no": a check that comes out false opens nothing. -/
+  | holds
+  /-- It is known, whatever it is. -/
   | known
   | is (data : String)
   | isNot (data : String)
@@ -69,6 +74,7 @@ deriving Repr, DecidableEq
 
 def Test.passes (t : Test) (v : Value) : Bool :=
   match t with
+  | .holds => v.data != "false"
   | .known => true
   | .is data => v.data == data
   | .isNot data => v.data != data
@@ -78,21 +84,40 @@ def Test.passes (t : Test) (v : Value) : Bool :=
 structure Need where
   fact : String
   trust : Trust := .heard
-  test : Test := .known
+  test : Test := .holds
 deriving Repr, DecidableEq
 
 /-! ## Exact words -/
 
 inductive Piece
   | words (text : String)
-  /-- The text of a fact, filled in when the line is spoken. -/
-  | value (fact : String)
+  /-- The texts of those of these facts that are there, filled in when the line is spoken. More than
+  one only where any of several will do. -/
+  | value (facts : List String)
 deriving Repr, DecidableEq
 
 /-- Words the engine says itself, exactly as written. -/
 abbrev Line := List Piece
 
 /-! ## Facts -/
+
+/-- Application code: what it is for, and how it is announced. -/
+structure Work where
+  /-- It changes something, as opposed to finding something out. -/
+  act : Bool := false
+  /-- Said if we have to wait for it. -/
+  wait : Line := []
+  /-- Said when it is done. -/
+  done : Line := []
+  /-- After so many attempts that came to nothing it is not started again in this conversation. Leave
+  it out, and only errors count, up to three. -/
+  tries : Option Nat := none
+  /-- The facts that are out of date once it is done. Leave it out, and everything is that was
+  looked up and that the model can see. -/
+  changes : Option (List String) := none
+  /-- How long it may take before we stop waiting. -/
+  limit : Option Time := none
+deriving Repr, DecidableEq
 
 inductive How
   /-- The person tells us, in words that can be quoted. -/
@@ -101,13 +126,13 @@ inductive How
   | infer
   /-- The person picks one of the items that application code put in the fact `list`. -/
   | pick (list : String)
-  /-- Application code finds it out or does it. `act` marks work that changes something. After
-  `tries` failures it is not started again in this conversation. `changes` names the facts that are
-  out of date once the work is done; leave it out, and everything that was looked up is. -/
-  | run (act : Bool) (wait : Line) (done : Line) (tries : Nat) (changes : Option (List String))
-  /-- We tell the person `line`. The fact holds once they have heard all of it, and, if `agree` is
-  set, once they have said yes to it. With `once`, that yes is used up by the work it was for. -/
-  | say (line : Line) (agree : Bool) (once : Bool)
+  /-- Application code finds it out or does it. -/
+  | run (work : Work)
+  /-- We tell the person `line`. The fact holds once they have heard all of it. -/
+  | say (line : Line)
+  /-- We ask `line`, and the fact holds once they have said yes to it. That yes is good for one
+  piece of work, started before they say anything else. With `button`, words are not enough. -/
+  | confirm (line : Line) (button : Bool)
   /-- Reference text. The model sees it only when the needs hold. -/
   | know (text : String)
   /-- The application supplies it, for example the signed-in customer. -/
@@ -121,19 +146,20 @@ structure Fact where
   how : How
   /-- Every group must hold; a group holds when any one of its needs does. -/
   needs : List (List Need) := []
-  /-- How long it stays true once learned. Identity checks should expire. -/
+  /-- How long it stays true once learned. -/
   lasts : Option Time := none
-  /-- Never show the value to the model, only that it is known. -/
+  /-- Never show the value to the model or say it, only that it is known. -/
   secret : Bool := false
 deriving Repr, DecidableEq
 
-/-- Timing. The defaults suit a phone call; a chat waits longer before it fills a silence. -/
+/-- Timing. The defaults suit a phone call. In a chat, where a silence means nothing, the host makes
+`first` longer and sets `quiet` to zero. -/
 structure Pace where
   /-- The longest silence before the first word of a reply. -/
   first : Time := 800
-  /-- The longest silence while work continues after that. -/
+  /-- The longest silence while work continues after that. It grows each time we fill it. -/
   again : Time := 6000
-  /-- How long application code may take before its outcome counts as unknown. -/
+  /-- How long application code and the model may take before we stop waiting. -/
   limit : Time := 15000
   /-- How long the person may be quiet before we check in. Zero means for ever. -/
   quiet : Time := 9000
@@ -144,11 +170,13 @@ deriving Repr, DecidableEq
 structure Agent where
   /-- Who the agent is, in the second person: "You are the AI receptionist at …". -/
   role : String
+  /-- Its first words. -/
+  opening : String := ""
   facts : List Fact
   /-- Facts the person can ask for. -/
   can : List String := []
-  /-- Facts the engine keeps up to date without being asked, such as an opening line or a lookup
-  that should run as soon as it can. -/
+  /-- Facts the engine keeps up to date without being asked, such as a legal notice or a lookup that
+  should run as soon as it can. -/
   always : List String := []
   /-- Advice for the model. It is followed most of the time; anything that must hold is a need. -/
   guidance : List String := []
@@ -173,22 +201,58 @@ def Fact.allNeeds (f : Fact) : List (List Need) :=
   | .pick list => [{ fact := list }] :: f.needs
   | _ => f.needs
 
+/-- The application code behind it, if there is any. -/
+def Fact.work (f : Fact) : Option Work :=
+  match f.how with
+  | .run work => some work
+  | _ => none
+
 /-- Work that changes something. -/
 def Fact.acts (f : Fact) : Bool :=
   match f.how with
-  | .run act _ _ _ _ => act
+  | .run work => work.act
   | _ => false
 
 /-- A line that wants a yes. -/
-def Fact.agrees (f : Fact) : Bool :=
+def Fact.confirms (f : Fact) : Bool :=
   match f.how with
-  | .say _ agree _ => agree
+  | .confirm _ _ => true
   | _ => false
 
-/-- A yes that is used up by the work it was for. -/
-def Fact.once (f : Fact) : Bool :=
+/-- A yes in words is not enough for it. -/
+def Fact.button (f : Fact) : Bool :=
   match f.how with
-  | .say _ agree once => agree && once
+  | .confirm _ button => button
   | _ => false
+
+/-- Someone can still give another value for it. -/
+def Fact.open (f : Fact) : Bool :=
+  match f.how with
+  | .ask => true
+  | .infer => true
+  | .pick _ => true
+  | _ => false
+
+/-- It comes from the person or the application. What a lookup found or the model worked out does
+not: that may come out differently each time, without anyone wanting something else. -/
+def Fact.given (f : Fact) : Bool :=
+  match f.how with
+  | .given => true
+  | .ask => true
+  | .pick _ => true
+  | _ => false
+
+def Agent.isAct (a : Agent) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.acts).getD false
+
+def Agent.isConfirm (a : Agent) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.confirms).getD false
+
+def Agent.wantsButton (a : Agent) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.button).getD false
+
+/-- Unless we know better, it is a secret. -/
+def Agent.isSecret (a : Agent) (fact : String) : Bool :=
+  ((a.find fact).map fun f => f.secret).getD true
 
 end Penny

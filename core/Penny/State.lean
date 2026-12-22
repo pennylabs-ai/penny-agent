@@ -16,13 +16,18 @@ structure Input where
   trust : Trust
 deriving Repr, DecidableEq
 
-/-- A fact we know, with everything it was built from. -/
+/-- A line in the notebook: a fact, with everything it was built from. It counts only while all of
+that still counts; see `look`. -/
 structure Known where
   fact : String
   value : Value
   trust : Trust
   inputs : List Input := []
   since : Time
+  /-- Something that was done. Its `inputs` are what the person or the application gave for it. It
+  stays done when one of them is forgotten, and no longer counts when one has become something
+  else. -/
+  firm : Bool := false
 deriving Repr, DecidableEq
 
 /-- Application code that is running. -/
@@ -30,6 +35,8 @@ structure Run where
   id : Nat
   fact : String
   inputs : List Input
+  /-- What the person or the application gave for it, however many lookups lie in between. -/
+  roots : List Input := []
   since : Time
   /-- The person has been told that we are waiting for this. -/
   told : Bool := false
@@ -73,18 +80,30 @@ deriving Repr, DecidableEq
 
 /-- One thing that was said. -/
 structure Turn where
-  id : Nat
-  who : Speaker
+  id : Nat := 0
+  who : Speaker := .agent
   text : String
   /-- The person's words in lower case and without punctuation, so that quotes can be found. -/
   plain : String := ""
   hearing : Hearing := .heard
-  /-- The `say` fact whose exact words these are. -/
+  /-- The fact whose exact words these are. -/
   line : Option String := none
   inputs : List Input := []
+  /-- The part that has to get through, if they talk over the rest. -/
+  core : String := ""
+  /-- This is news of finished work. If it does not get through, it is said again. -/
+  receipt : Bool := false
+  /-- The last turn of ours that they had seen when they began to say this, if the host knows. -/
+  seen : Option Nat := none
 deriving Repr, DecidableEq
 
-/-- A line that asks for a yes, together with the values in it. -/
+/-- Words of theirs that may answer what we said in turn `turn`: they came after it, and had not
+crossed with it. -/
+def Turn.answers (t : Turn) (turn : Nat) : Bool :=
+  t.who == .person && turn < t.id && turn ≤ t.seen.getD turn
+
+/-- A line that asks for a yes, together with the values in it. It is open only while it is the last
+thing we said, because a later "yes" may be meant for something else. -/
 structure Question where
   /-- The turn in which it was put. -/
   turn : Nat
@@ -146,8 +165,10 @@ deriving Repr, DecidableEq
 structure Thought where
   id : Nat
   since : Time
-  /-- The person's words so far, if we started before they had certainly finished. -/
+  /-- The person's words so far, if we started before they had certainly finished: plain, and as
+  they were written down. -/
   guess : Option String := none
+  draft : String := ""
   /-- We asked for a yes, and it is being read whether this was one. -/
   question : Option Question := none
   reading : Option Reading := none
@@ -158,6 +179,10 @@ structure Thought where
   /-- What it was told is missing, and what it says it asked for. -/
   shown : List String := []
   asked : List String := []
+  /-- What it was told they want. Noting that again is not a new wish. -/
+  wants : List String := []
+  /-- How many what-if results it was given. -/
+  asides : Nat := 0
   /-- It has handed in its notes. Anything it says after that is ignored. -/
   noted : Bool := false
   /-- Its notes, while they are held back too. -/
@@ -194,7 +219,7 @@ inductive Effect
   | forget (id : Nat)
   /-- Say this next. More text may follow under the same id. -/
   | say (id : Nat) (text : String)
-  /-- Nothing more follows under this id. Report `heard` once all of it has been played. -/
+  /-- Nothing more follows under this id. -/
   | close (id : Nat)
   /-- Stop talking at once, and report `cut` for what was playing. -/
   | hush
@@ -209,6 +234,7 @@ inductive Effect
 deriving Repr, DecidableEq
 
 structure State where
+  /-- The notebook. Read it with `look`. -/
   known : List Known := []
   /-- What the person wants, most recent first. A side question goes on top, and what was under it
   comes back when it is done. -/
@@ -221,10 +247,10 @@ structure State where
   /-- Everything said, oldest first. -/
   talk : List Turn := []
   /-- News of finished work that the person has yet to be told. -/
-  receipts : List String := []
+  receipts : List Turn := []
   /-- Heard, and waiting for a yes. -/
   question : Option Question := none
-  /-- Questions put to the person so far, so as not to ask the same thing for ever. -/
+  /-- Questions they have heard so far, so as not to ask the same thing for ever. -/
   asked : List Question := []
   /-- Questions the person said no to. -/
   declined : List Question := []
@@ -233,6 +259,10 @@ structure State where
   news : Bool := false
   /-- The person said something that has not been understood yet. Nothing is done meanwhile. -/
   unread : Bool := false
+  /-- The first turn of what they said last. What is noted from there on can correct what we know. -/
+  latest : Nat := 0
+  /-- The model has something to tell them before we may ask for a yes. -/
+  due : Bool := false
   /-- What the model got wrong, for it to correct. -/
   refused : List String := []
   /-- Extra model calls since the person last spoke. -/
@@ -243,6 +273,8 @@ structure State where
   person : Bool := false
   /-- The person is waiting for us, and must hear something by this time. -/
   owed : Option Time := none
+  /-- They have said something, and have not heard a word from us since. -/
+  unanswered : Bool := false
   fillers : Nat := 0
   /-- Nobody is talking. Check in at this time. -/
   quiet : Option Time := none
@@ -259,10 +291,49 @@ structure State where
   out : List Effect := []
 deriving Repr, DecidableEq
 
-/-! ## Reading the state -/
+/-! ## The notebook -/
 
+/-- Finds an entry and makes sure that it still counts: everything it was built from has to count
+too, and has to have the same value as then. `fuel` bounds the depth. -/
+def alive : Nat → List Known → String → Option Known
+  | 0, _, _ => none
+  | fuel + 1, known, fact =>
+    match known.find? fun k => k.fact == fact with
+    | none => none
+    | some k =>
+      if k.inputs.all fun i =>
+          match alive fuel known i.fact with
+          | some x => x.value.data == i.value.data
+          | none => k.firm
+      then some k else none
+
+/-- What we know about `fact` now. Nothing can outlive a value it was built from, and what was built
+from a value counts again when that value comes back. -/
 def look (known : List Known) (fact : String) : Option Known :=
-  known.find? fun k => k.fact == fact
+  alive (known.length + 1) known fact
+
+/-- Writes down a fact in place of what we knew about it. -/
+def learn (known : List Known) (k : Known) : List Known :=
+  k :: known.filter fun other => other.fact != k.fact
+
+def forget (known : List Known) (facts : List String) : List Known :=
+  known.filter fun k => !facts.contains k.fact
+
+/-- The inputs still have the values they had. -/
+def current (inputs : List Input) (known : List Known) : Bool :=
+  inputs.all fun i =>
+    match look known i.fact with
+    | some k => k.value.data == i.value.data
+    | none => false
+
+/-- None of the inputs has another value now, though some may have been forgotten. -/
+def undisturbed (inputs : List Input) (known : List Known) : Bool :=
+  inputs.all fun i =>
+    match look known i.fact with
+    | some k => k.value.data == i.value.data
+    | none => true
+
+/-! ## Needs -/
 
 def Need.holds (n : Need) (known : List Known) : Bool :=
   match look known n.fact with
@@ -273,39 +344,50 @@ def Need.holds (n : Need) (known : List Known) : Bool :=
 def Fact.ready (f : Fact) (known : List Known) : Bool :=
   f.allNeeds.all fun group => group.any fun n => n.holds known
 
+/-- Every fact once. -/
+def distinct (inputs : List Input) : List Input :=
+  inputs.foldl (fun all i => if all.any fun x => x.fact == i.fact then all else all ++ [i]) []
+
 /-- The values that satisfy the needs of `f`: what it will be built from. -/
 def Fact.gather (f : Fact) (known : List Known) : List Input :=
-  f.allNeeds.flatMap fun group => group.filterMap fun n =>
+  distinct (f.allNeeds.flatMap fun group => group.filterMap fun n =>
     if n.holds known then
       (look known n.fact).map fun k => { fact := k.fact, value := k.value, trust := k.trust }
-    else none
+    else none)
 
-/-- The inputs still have the values they had. -/
-def current (inputs : List Input) (known : List Known) : Bool :=
-  inputs.all fun i =>
-    match look known i.fact with
-    | some k => k.value.data == i.value.data
-    | none => false
+/-- `inputs` alone are enough to meet the need. -/
+def Need.metBy (n : Need) (inputs : List Input) : Bool :=
+  inputs.any fun i => i.fact == n.fact && i.trust.covers n.trust && n.test.passes i.value
 
-/-- Drops whatever was built from a value that has changed or gone, and what was built from that. -/
-def prune : Nat → List Known → List Known
-  | 0, known => known
-  | n + 1, known => prune n (known.filter fun k => current k.inputs known)
+/-- `inputs` alone are enough for everything that `f` needs. -/
+def Fact.metBy (f : Fact) (inputs : List Input) : Bool :=
+  f.allNeeds.all fun group => group.any fun n => n.metBy inputs
 
-/-- Records a fact. Everything built from a different value of it is out of date and goes. -/
-def learn (known : List Known) (k : Known) : List Known :=
-  let rest := known.filter fun other => other.fact != k.fact
-  prune (rest.length + 1) (k :: rest)
+/-- Leaves out what they have not said yes to, if there is a yes among the inputs: another way to meet
+a need may have turned up since we asked. -/
+def agreed (a : Agent) (known : List Known) (inputs : List Input) : List Input :=
+  let yeses := inputs.filter fun i => a.isConfirm i.fact
+  inputs.filter fun i => yeses.all fun yes =>
+    yes.fact == i.fact
+      || (((look known yes.fact).map fun k => k.inputs).getD []).any fun x => x.fact == i.fact
 
-/-- Forgets facts, and everything built from them. -/
-def forgetAll (known : List Known) (facts : List String) : List Known :=
-  let rest := known.filter fun k => !facts.contains k.fact
-  prune rest.length rest
+/-- Follows `inputs` back to what the person or the application gave. `fuel` bounds the depth. -/
+def rootsOf (a : Agent) (known : List Known) : Nat → List Input → List Input
+  | 0, _ => []
+  | fuel + 1, inputs =>
+    distinct (inputs.flatMap fun i =>
+      (if ((a.find i.fact).map fun f => f.given).getD false then [i] else [])
+        ++ rootsOf a known fuel (((look known i.fact).map fun k => k.inputs).getD []))
+
+/-! ## Lines -/
 
 def Piece.fill (p : Piece) (inputs : List Input) : String :=
   match p with
   | .words text => text
-  | .value fact => ((inputs.find? fun i => i.fact == fact).map fun i => i.value.text).getD "…"
+  | .value facts =>
+    let texts := facts.filterMap fun fact =>
+      (inputs.find? fun i => i.fact == fact).map fun i => i.value.text
+    if texts.isEmpty then "…" else ", ".intercalate texts
 
 /-- The text of a line, with its values filled in. -/
 def fill (line : Line) (inputs : List Input) : String :=
@@ -315,13 +397,17 @@ structure Split where
   seen : Line := []
   kept : Line := []
 
-/-- The line up to and including its last value. People often answer during the words after that. -/
+/-- The line up to and including its last value, or all of it if there is none. People often answer
+during the words after that. -/
 def gist (line : Line) : Line :=
-  (line.foldl (fun (s : Split) piece =>
+  let split := line.foldl (fun (s : Split) piece =>
     let seen := s.seen ++ [piece]
     match piece with
     | .words _ => { s with seen := seen }
-    | .value _ => { seen := seen, kept := seen }) {}).kept
+    | .value _ => { seen := seen, kept := seen }) {}
+  if split.kept.isEmpty then line else split.kept
+
+/-! ## Quotes -/
 
 namespace Text
 
@@ -331,16 +417,11 @@ def has (hay needle : String) : Bool :=
 
 end Text
 
-/-- `quote` occurs in `plain` as whole words. This is how the model proves what it notes down. -/
-def cites (plain quote : String) : Bool :=
-  !quote.isEmpty && Text.has (" " ++ plain ++ " ") (" " ++ quote ++ " ")
-
-/-- The person has used these words at some point. -/
-def quoted (talk : List Turn) (quote : String) : Bool :=
-  talk.any fun t => t.who == .person && cites t.plain quote
-
-/-- The person has used these words just now. -/
-def quotedNow (talk : List Turn) (quote : String) : Bool :=
-  ((talk.filter fun t => t.who == .person).getLast?.map fun t => cites t.plain quote).getD false
+/-- The person has used these words, in this order, since turn `first`, even if they paused in
+between. This is how the model proves what it notes down. -/
+def quoted (talk : List Turn) (first : Nat) (quote : String) : Bool :=
+  let theirs := talk.filter fun t => t.who == .person && first ≤ t.id
+  !quote.isEmpty
+    && Text.has (" " ++ " ".intercalate (theirs.map fun t => t.plain) ++ " ") (" " ++ quote ++ " ")
 
 end Penny

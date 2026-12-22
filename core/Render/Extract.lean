@@ -283,6 +283,9 @@ partial def toEx (e : Expr) : ExtractM Ex := do
     return .field (← toEx b) f.toString
   | _ =>
     if let some m ← matchMatcherApp? e then return ← toMatch m e
+    -- `null` cannot stand for both `none` and `some none`, so refuse such a value wherever it is.
+    let t ← whnfR (← inferType e)
+    if t.isAppOf ``Option then discard <| toTy t
     toApp e
 where
   lambdaArity (e : Expr) : ExtractM Nat := lambdaTelescope e fun xs _ => return xs.size
@@ -349,6 +352,7 @@ partial def toApp (e : Expr) : ExtractM Ex := do
   | (``List.all, #[_, l, f]) => withFn .listAll 1 f l
   | (``List.find?, #[_, f, l]) => withFn .listFind 1 f l
   | (``List.findSome?, #[_, _, f, l]) => withFn .listFindSome 1 f l
+  | (``List.takeWhile, #[_, f, l]) => withFn .listTakeWhile 1 f l
   | (``List.foldl, #[_, _, f, z, l]) =>
     return .op .listFoldl [← toEx l, ← toLambda f 2, ← toEx z]
   | (``List.length, #[_, l]) => op1 .listLength l

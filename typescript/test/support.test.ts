@@ -128,6 +128,6 @@ test("what the person did not say is not taken down", async () => {
   });
   await stage.begin();
   await stage.says("Please move my cleaning");
-  assert.equal(stage.state.known.some((k) => k.fact === "phone"), false);
+  assert.equal(stage.talk.known.some((k) => k.fact === "phone"), false);
   assert.match(stage.model.requests[1]!.prompt.situation, /They did not say/);
 });

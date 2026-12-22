@@ -87,9 +87,11 @@ const play = () => {
   const [next] = queue;
   const text = next.parts.shift();
   if (text === undefined) {
+    // All that there is of it so far has been played. More may follow until it is closed.
+    if (!next.told) report({ kind: "heard", turn: next.id });
+    next.told = true;
     if (!next.closed) return;
     queue.shift();
-    report({ kind: "heard", turn: next.id });
     return play();
   }
   const speech = new SpeechSynthesisUtterance(text);
@@ -123,8 +125,9 @@ const on = {
     bubble.scrollIntoView({ block: "end" });
     if (!aloud) return;
     let u = queue.find((u) => u.id === e.id);
-    if (!u) queue.push((u = { id: e.id, parts: [], heard: "", closed: false }));
+    if (!u) queue.push((u = { id: e.id, parts: [], heard: "", told: false, closed: false }));
     u.parts.push(e.text);
+    u.told = false;
     play();
   },
   close(e) {
@@ -169,7 +172,7 @@ const start = () => {
   bubbles.clear();
   question = null;
   $("talk").replaceChildren();
-  source = new EventSource(`/talk?agent=${encodeURIComponent($("agent").value)}`);
+  source = new EventSource(`/talk?${new URLSearchParams({ agent: $("agent").value, ...(aloud && { voice: 1 }) })}`);
   source.onmessage = ({ data }) => { const e = JSON.parse(data); on[e.kind](e); };
   source.onerror = () => { if (source.readyState !== EventSource.CLOSED) show("The connection was lost. Choose an agent to start again.", "note"); source.close(); };
 };
@@ -208,11 +211,12 @@ const listen = (yes) => {
     } else pause = setTimeout(() => report({ kind: "maybe", text }), 250);
   };
   r.onend = () => { if (recognition === r) r.start(); };
-  r.onerror = ({ error }) => { if (error === "not-allowed") { show("The microphone is not allowed on this page.", "note"); listen(false); } };
+  r.onerror = ({ error }) => { if (error === "not-allowed") { listen(false); start(); show("The microphone is not allowed on this page.", "note"); } };
   r.start();
 };
 
-$("mic").onclick = () => listen(!aloud);
+/* A phone call has another pace than a chat, so this starts a new conversation. */
+$("mic").onclick = () => { listen(!aloud); start(); };
 $("mic").hidden = !Recognition;
 $("agent").onchange = start;
 for (const name of await (await fetch("/agents")).json()) $("agent").append(new Option(name, name));

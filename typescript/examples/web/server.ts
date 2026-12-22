@@ -2,7 +2,7 @@
 
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { Conversation } from "../../src/index.ts";
+import { chatPace, Conversation, voicePace } from "../../src/index.ts";
 import { agents, pickAgent } from "../agents.ts";
 import { modelFromEnv } from "../models.ts";
 
@@ -11,25 +11,26 @@ const models = await modelFromEnv();
 const talks = new Map<string, Conversation>();
 
 /** Opens a conversation. The browser gets what the agent says as server-sent events. */
-function open(name: string, response: ServerResponse): void {
+function open(name: string, voice: boolean, response: ServerResponse): void {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   const send = (event: object): void => void response.write(`data: ${JSON.stringify(event)}\n\n`);
   const agent = pickAgent(name);
   const secret = new Set(agent.spec.facts.filter((f) => f.secret).map((f) => f.name));
-  const talk = new Conversation(agent, {
+  const talk: Conversation = new Conversation(agent, {
     ...models,
     output: {
+      pace: voice ? voicePace : chatPace,
       say: (id, text) => send({ kind: "say", id, text }),
       close: (id) => send({ kind: "close", id }),
       hush: () => send({ kind: "hush" }),
       handoff: (reason) => send({ kind: "end", text: `A person takes over: ${reason}.` }),
       leave: () => send({ kind: "end", text: "The conversation is over." }),
     },
-    onStep: (_, { known, wants, runs, question, deeds, thought }) =>
+    onStep: (_, { wants, runs, question, deeds, thought }) =>
       send({
         kind: "state",
         wants,
-        known: known.map((k) => [k.fact, secret.has(k.fact) ? "a secret" : k.value.text, k.trust]),
+        known: talk.known.map((k) => [k.fact, secret.has(k.fact) ? "a secret" : k.value.text, k.trust]),
         busy: [...runs.map((r) => r.fact), ...(thought ? ["thinking"] : [])],
         question: question?.turn ?? null,
         done: deeds.map((d) => d.fact),
@@ -71,7 +72,7 @@ const server = createServer((request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
   const work = async (): Promise<void> => {
     if (request.method === "POST" && pathname === "/report") return report(request, response);
-    if (pathname === "/talk") return open(searchParams.get("agent") ?? "support", response);
+    if (pathname === "/talk") return open(searchParams.get("agent") ?? "support", searchParams.has("voice"), response);
     if (pathname === "/agents") return void response.end(JSON.stringify(Object.keys(agents)));
     if (pathname !== "/") return void response.writeHead(404).end();
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });

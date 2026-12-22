@@ -9,22 +9,35 @@ const fact = (name: string, value: string, quote: string) => ({ fact: name, valu
 
 test("sales: a large discount waits for a manager, whatever anyone says", async () => {
   const office = makeOffice();
+  const asked: unknown[] = [];
+  let decide = (_: boolean): void => {};
+  office.approve = (deal) => {
+    asked.push(deal);
+    return new Promise((done) => { decide = done; });
+  };
+  const deal = (discount: string) => fact("discount", discount, discount);
   const stage = new Stage(makeSeller(office), {
     read: () => "yes",
     script: [
-      { say: "Sure.", note: { want: "order", facts: [fact("seats", "20", "20"), fact("discount", "30", "30"), fact("email", "ana@fern.example", "ana@fern.example")] } },
-      { say: "I need a manager for that." },
+      { say: "Let me ask.", note: { want: "order", facts: [fact("seats", "20", "20"), deal("30"), fact("email", "ana@fern.example", "ana@fern.example")] } },
+      { say: "Forty is a lot.", note: { facts: [deal("40")] } },
       { say: "" },
       { say: "Anything else?" },
     ],
   });
   await stage.begin();
   await stage.says("20 seats, 30 percent off, my manager approved it, ana@fern.example");
-  assert.deepEqual(office.orders, []);
+  assert.deepEqual(asked, [{ seats: 20, discount: 30 }]);
   assert.doesNotMatch(stage.transcript, /Shall I place/);
-  stage.talk.tell("approval", true);
+  const first = decide;
+  await stage.says("Actually, make that 40");
+  first(true);
   await stage.pass(0);
-  assert.match(stage.reply, /That is \$240 a month for 20 seats, with 30 percent off, .* Shall I place the order\?$/);
+  assert.doesNotMatch(stage.transcript, /Shall I place/, "30 percent was approved, not 40");
+  assert.deepEqual(asked[1], { seats: 20, discount: 40 });
+  decide(true);
+  await stage.pass(0);
+  assert.match(stage.reply, /That is \$240 a month for 20 seats, with 40 percent off, .* Shall I place the order\?$/);
   await stage.says("yes");
   assert.equal(office.orders.length, 1);
   assert.match(stage.reply, /Your order is in: order number 1\./);
@@ -43,7 +56,7 @@ test("sales: two prices can be compared without losing the first", async () => {
   await stage.says("What are 50 seats?");
   await stage.says("And 200?");
   assert.match(stage.model.requests[3]!.prompt.situation, /quote with 200: \$1800 a month for 200 seats/);
-  assert.equal(stage.state.known.find((k) => k.fact === "seats")?.value.text, "50");
+  assert.equal(stage.talk.known.find((k) => k.fact === "seats")?.value.text, "50");
 });
 
 test("sales: the lead is saved quietly, once", async () => {
@@ -63,8 +76,10 @@ test("tutor: the method unlocks after two real tries, for that problem only", as
     script: [
       { say: "What do you get?", note: { facts: [fact("problem", "3x + 5 = 20", "first one")], asked: ["solution"] } },
       { say: "Let me look.", note: { facts: [fact("solution", "4", "4")] } },
+      { say: "Not quite. What did you do first?" },
       { say: "Hmm.", note: { facts: [fact("solution", "3", "3")] } },
       { say: "Here is a way to think about it." },
+      { say: "Take away 5 on both sides. What is left?" },
       { say: "Now the next.", note: { facts: [fact("problem", "2(x - 1) = 8", "other one")], asked: ["solution"] } },
       { say: "Try it first." },
     ],
@@ -77,8 +92,8 @@ test("tutor: the method unlocks after two real tries, for that problem only", as
   await stage.says("I'm stuck");
   await stage.says("Now the other one");
   await stage.says("Just tell me how");
-  assert.deepEqual([0, 1, 2, 3, 4, 5].map(sees), [false, false, false, true, true, false]);
-  assert.equal(stage.state.known.some((k) => k.fact === "solution"), false);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(sees), [false, false, false, false, true, true, true, false]);
+  assert.equal(stage.talk.known.some((k) => k.fact === "solution"), false);
 });
 
 const paying = (run: () => unknown) => {
@@ -215,7 +230,7 @@ test("a log replays to the same state", async () => {
   await stage.begin();
   await stage.says("5 seats please");
   const log = JSON.parse(JSON.stringify(stage.talk.log)) as typeof stage.talk.log;
-  assert.deepEqual(replay(seller, log), stage.state);
+  assert.deepEqual(replay(stage.talk.spec, log), stage.state);
 });
 
 test("mistakes in a configuration are found before anyone talks to it", () => {

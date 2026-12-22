@@ -193,7 +193,7 @@ partial def op (o : Op) (es : List Ex) (min : Nat) : P Format := do
   | .add, [a, b] => binary 12 "+" a b
   | .intSub, [a, b] => binary 12 "-" a b
   | .mul, [a, b] => binary 13 "*" a b
-  | .intNeg, [a] => return par 15 min f!"-{← ex a 15}"
+  | .intNeg, [a] => return par 15 min f!"-{← ex a 16}"
   | .natToInt, [a] => ex a min
   | .sub, [a, b] => return f!"Math.max(0, {← ex a 12} - {← ex b 13})"
   | .div, _ => helper "div" es
@@ -208,7 +208,7 @@ partial def op (o : Op) (es : List Ex) (min : Nat) : P Format := do
     return "`" ++ body.foldl (· ++ ·) nil ++ "`"
   | .strIsEmpty, [a] => return par 9 min f!"{← ex a 9} === \"\""
   | .strJoin, [l, s] => method l "join" [s]
-  | .strContains, [a, b] => method a "includes" [b]
+  | .strContains, _ => helper "has" es
   | .strLower, _ => helper "lower" es
   | .strTrim, _ => helper "trim" es
   | .strOfNat, _ | .strOfInt, _ => helper "String" es
@@ -223,6 +223,7 @@ partial def op (o : Op) (es : List Ex) (min : Nat) : P Format := do
   | .listAll, [l, f] => method l "every" [f]
   | .listFind, [l, f] => return par 3 min f!"{← method l "find" [f]} ?? null"
   | .listFindSome, _ => helper "findSome" es
+  | .listTakeWhile, _ => helper "takeWhile" es
   | .listContains, [l, a] => method l "includes" [a]
   | .listFoldl, [l, f, z] =>
     let t ← match f with
@@ -449,7 +450,7 @@ def decl (d : Decl) : P Format := do
 
 /-- The names of `prelude.ts` that the program really uses. -/
 def preludeNames : List String :=
-  ["div", "filterMap", "findSome", "lower", "mapSome", "mod", "same", "toList", "trim",
+  ["div", "filterMap", "findSome", "has", "lower", "mapSome", "mod", "same", "takeWhile", "toList", "trim",
    "unreachable", "withDefaults"]
 
 def occurs (needle hay : String) : Bool := (hay.splitOn needle).length > 1

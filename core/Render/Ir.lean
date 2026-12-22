@@ -50,7 +50,7 @@ inductive Op
   | add | sub | mul | div | mod | min | max | intSub | intNeg | natToInt
   | strAppend | strIsEmpty | strJoin | strContains | strLower | strTrim | strOfNat | strOfInt
   | listAppend | listIsEmpty | listLength | listMap | listFilter | listFilterMap | listFlatMap
-  | listAny | listAll | listFind | listFindSome | listContains | listFoldl | listReverse
+  | listAny | listAll | listFind | listFindSome | listTakeWhile | listContains | listFoldl | listReverse
   | listHead | listLast | listTake | listDrop
   | optIsSome | optIsNone | optGetD | optMap | optBind | optOr | optToList
   | fst | snd

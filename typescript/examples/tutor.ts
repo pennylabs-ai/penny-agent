@@ -1,4 +1,4 @@
-import { act, agent, ask, atLeast, choices, know, lookup, pick } from "../src/index.ts";
+import { act, agent, answered, ask, atLeast, choices, know, lookup, pick } from "../src/index.ts";
 
 /** Stands in for a course and a gradebook. */
 export const makeCourse = () => ({
@@ -15,7 +15,7 @@ export const makeTutor = (course = makeCourse()) => {
   });
   const problem = pick("the problem they work on", { problems });
 
-  /** It belongs to the problem: when they move on to another one, it is forgotten. */
+  /** It belongs to the problem: for another one, they have to come up with another one. */
   const solution = ask("the value of x they came up with", { needs: { problem } });
 
   const mark = lookup("whether their solution is right", {
@@ -30,7 +30,7 @@ export const makeTutor = (course = makeCourse()) => {
 
   /** Counted by code, so nobody can talk the tutor into showing the method early. */
   const tries = lookup("how often they have tried this problem", {
-    needs: { problem, mark },
+    needs: { problem, solution, mark: answered(mark) }, // Right or wrong, as long as it was marked.
     do: ({ problem }) => course.tries.filter((t) => t.problem === problem.id).length,
   });
 

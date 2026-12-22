@@ -10,11 +10,11 @@ const input = createInterface({ input: process.stdin, output: process.stdout });
 const talk: Conversation = new Conversation(pickAgent(process.argv[2]), {
   ...(await modelFromEnv()),
   output: {
-    say: (_, text) => process.stdout.write(`\u001b[36m${text.trim()} \u001b[0m`),
-    close(id) {
-      process.stdout.write("\n");
+    say(id, text) {
+      process.stdout.write(`\u001b[36m${text.trim()} \u001b[0m`);
       talk.heard(id);
     },
+    close: () => void process.stdout.write("\n"),
     hush() {},
     handoff(reason) {
       process.stdout.write(`(A person takes over: ${reason}.)\n`);

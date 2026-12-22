@@ -12,11 +12,13 @@ const digits = (phone: string) => phone.replaceAll(/\D/g, "");
 
 export const makeReceptionist = (clinic = makeClinic()) => {
   const phone = ask("the phone number we have on file");
-  const birthday = ask("their date of birth", { as: date });
+  /** After half an hour they have to identify themselves again. */
+  const birthday = ask("their date of birth", { as: date, lasts: 30 * 60_000 });
 
   const patient = lookup("their patient record", {
     needs: { phone, birthday },
     secret: true,
+    tries: 3, // Nobody gets to guess their way in.
     wait: "Let me find your record.",
     do: ({ phone, birthday }) =>
       clinic.patients.find((p) => digits(p.phone) === digits(phone) && p.born === birthday) ??
@@ -49,7 +51,6 @@ export const makeReceptionist = (clinic = makeClinic()) => {
     do: ({ visit, time }, { key }) => {
       clinic.moves.push({ visit: visit.id, to: time, key });
       clinic.visits = clinic.visits.map((v) => (v.id === visit.id ? { ...v, at: time } : v));
-      return true;
     },
     done: "Done. Your visit is now on {time}.",
   });

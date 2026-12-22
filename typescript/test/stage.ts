@@ -1,5 +1,5 @@
 import type * as core from "../src/core.ts";
-import { type Agent, type Clock, Conversation, type Line, type Output, type Request, ScriptedModel } from "../src/index.ts";
+import { type Agent, type Clock, Conversation, type Line, type Output, type Request, ScriptedModel, Voice, voicePace } from "../src/index.ts";
 
 /** Time that only passes when nothing else is left to do, so that tests are exact and instant. */
 export class FakeClock implements Clock {
@@ -43,8 +43,10 @@ export interface StageOptions {
   readonly script?: readonly (Line | ((request: Request) => Line))[];
   readonly read?: (exchange: core.Exchange) => core.Reading | Promise<core.Reading>;
   readonly given?: Record<string, unknown>;
-  /** Milliseconds of speech per character. Zero shows text at once, as a chat does. */
+  /** Milliseconds of speech per character. Without it text is shown at once, as in a chat. */
   readonly speed?: number;
+  /** How long the mouth takes to stop when it is told to. */
+  readonly lag?: number;
 }
 
 /** A conversation with a scripted model, a fake clock, and a record of what was heard. */
@@ -55,27 +57,24 @@ export class Stage implements Output {
   /** What was said, as `penny: …` and `them: …`, with the time in milliseconds since the start. */
   readonly heard: { at: number; who: "penny" | "them" | "-"; text: string }[] = [];
   readonly errors: unknown[] = [];
-  readonly #speed: number;
+  /** Tests are at the pace of a phone call, spoken or not, so that they can tell the time. */
+  readonly pace = voicePace;
   readonly #start = this.clock.now();
-  #playing: { id: number; text: string; closed: boolean }[] = [];
-  #stop: (() => void) | undefined;
-  #since = 0;
+  readonly #voice: Voice | undefined;
 
-  constructor(agent: Agent, options: StageOptions = {}) {
-    this.#speed = options.speed ?? 0;
-    this.model = new ScriptedModel(options.script ?? [], {
-      sleep: this.clock.sleep,
-      ...(options.read ? { read: options.read } : {}),
-    });
+  constructor(agent: Agent, { script = [], read, given = {}, speed, lag = 0 }: StageOptions = {}) {
+    this.model = new ScriptedModel(script, { sleep: this.clock.sleep, ...(read && { read }) });
+    if (speed !== undefined) this.#voice = new Voice({ speak: (text, signal) => this.#speak(text, signal, speed, lag) }, this);
     this.talk = new Conversation(agent, {
       model: this.model,
       output: this,
       clock: this.clock,
       id: "test",
       today: "Tuesday, December 22, 2026",
-      given: options.given ?? {},
+      given,
       onError: (error) => this.errors.push(error),
     });
+    this.#voice?.attach(this.talk);
   }
 
   get state(): core.State {
@@ -114,45 +113,32 @@ export class Stage implements Output {
     this.heard.push({ at: this.clock.now() - this.#start, who, text: text.trim() });
   }
 
+  /** Like a loudspeaker: takes its time, and when it is stopped, tells how far it got. */
+  #speak(text: string, signal: AbortSignal, speed: number, lag: number): Promise<string> {
+    const began = this.clock.now();
+    return new Promise((done) => {
+      const cancel = this.clock.at(began + text.length * speed, () => done(text));
+      signal.addEventListener("abort", () => {
+        cancel();
+        const heard = text.slice(0, Math.floor((this.clock.now() - began) / speed));
+        if (lag === 0) done(heard);
+        else this.clock.at(this.clock.now() + lag, () => done(heard));
+      });
+    });
+  }
+
   say(id: number, text: string): void {
     this.#note("penny", text);
-    const last = this.#playing.find((p) => p.id === id);
-    if (last) last.text += text;
-    else this.#playing.push({ id, text, closed: false });
-    if (this.#playing.length === 1 && !last) this.#since = this.clock.now();
-    this.#play();
+    if (this.#voice) this.#voice.say(id, text);
+    else this.talk.heard(id);
   }
 
   close(id: number): void {
-    const p = this.#playing.find((p) => p.id === id);
-    if (p) p.closed = true;
-    this.#play();
-  }
-
-  /** Plays one utterance after the other. */
-  #play(): void {
-    this.#stop?.();
-    const first = this.#playing[0];
-    if (!first?.closed) return;
-    const done = (): void => {
-      this.#playing.shift();
-      this.#since = this.clock.now();
-      this.talk.heard(first.id);
-      this.#play();
-    };
-    if (this.#speed === 0) done();
-    else this.#stop = this.clock.at(this.#since + first.text.length * this.#speed, done);
+    this.#voice?.close(id);
   }
 
   hush(): void {
-    this.#stop?.();
-    const [first, ...rest] = this.#playing;
-    this.#playing = [];
-    if (first) {
-      const heard = first.text.slice(0, Math.floor((this.clock.now() - this.#since) / (this.#speed || 1)));
-      this.talk.cut(first.id, heard);
-    }
-    for (const p of rest) this.talk.cut(p.id, "");
+    this.#voice?.hush();
   }
 
   handoff(reason: string): void {

@@ -20,3 +20,7 @@ globs = ["Conformance.+"]
 name = "render"
 root = "Main"
 supportInterpreter = true
+
+[[lean_exe]]
+name = "traces"
+root = "Conformance.Traces"
