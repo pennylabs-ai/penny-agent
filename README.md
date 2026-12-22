@@ -180,6 +180,8 @@ talk.begin();
 talk.said("Hi, a table for four on Friday?");
 ```
 
+`penny-agent/claude` uses `@anthropic-ai/sdk` and `penny-agent/openai` uses `openai`. Install the one that you need.
+
 `Conversation` is the only thing with side effects. Everything that happens to it is an event, every event is in
 `talk.log`, and `replay` turns a log back into the same state.
 

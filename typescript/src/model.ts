@@ -6,7 +6,21 @@ export type Chunk =
   /** All the words are there, and only a note may follow. The last sentence is held back until it is
    * certain that it is complete, so this lets it be spoken while the note is still being written. */
   | { readonly kind: "spoken" }
-  | { readonly kind: "note"; readonly input: unknown };
+  | {
+    readonly kind: "note";
+    readonly input: unknown;
+    /** There were words behind the note, which nobody hears. */
+    readonly stray?: boolean;
+  };
+
+/** The model would not answer. Asking the same again is no use, so what they said last is then left
+ * out of the conversation that it is shown, and they are asked to say it again. */
+export class Declined extends Error {
+  constructor(message = "the model declined to answer") {
+    super(message);
+    this.name = "Declined";
+  }
+}
 
 export interface Request {
   readonly prompt: core.Prompt;
@@ -38,14 +52,63 @@ export const readingPrompt = (exchange: core.Exchange): string =>
   ].join("\n");
 
 export const readingOf = (answer: string): core.Reading => {
-  const word = answer.trim().toLowerCase().replace(/[^a-z]/g, "");
+  const word = answer.replace(/^\s*<think>[^]*?<\/think>/, "").trim().toLowerCase().replace(/[^a-z]/g, "");
   return word === "yes" || word === "no" ? word : "other";
 };
 
+/** What a model is to be shown, as turns that alternate, beginning with the person's. Many models
+ * insist on that. The last one ends with where things stand. */
+export function turnsOf({ messages, situation }: core.Prompt): { role: "user" | "assistant"; texts: string[] }[] {
+  const turns: { role: "user" | "assistant"; texts: string[] }[] = [];
+  const add = (role: "user" | "assistant", text: string): void => {
+    const last = turns.at(-1);
+    if (last?.role === role) last.texts.push(text);
+    else turns.push({ role, texts: [text] });
+  };
+  if (messages[0]?.who !== "person") add("user", "(The conversation begins.)");
+  for (const { who, text } of messages) add(who === "person" ? "user" : "assistant", text);
+  add("user", situation);
+  return turns;
+}
+
+/** Leaves out the thoughts that some providers put in front of an answer, between `<think>` tags. */
+export async function* withoutThoughts(stream: AsyncIterable<string>): AsyncGenerator<string> {
+  const [open, close] = ["<think>", "</think>"];
+  let state: "before" | "in" | "behind" | "after" = "before";
+  let rest = "";
+  for await (const text of stream) {
+    if (state === "after") {
+      yield text;
+      continue;
+    }
+    rest += text;
+    if (state === "before") {
+      const start = rest.trimStart();
+      if (start.length < open.length && open.startsWith(start)) continue;
+      state = start.startsWith(open) ? "in" : "after";
+    }
+    if (state === "in") {
+      const end = rest.indexOf(close);
+      if (end < 0) continue;
+      rest = rest.slice(end + close.length);
+      state = "behind";
+    }
+    if (state === "behind") {
+      rest = rest.trimStart();
+      if (rest === "") continue;
+      state = "after";
+    }
+    yield rest;
+    rest = "";
+  }
+  if (state === "before" && rest !== "") yield rest;
+}
+
 /**
  * Cuts the text that a language model writes into words to say and a note. The words end where the
- * note begins, at `<note>`; whatever could still become that mark is held back. A note that is no
- * JSON is handed on as text, so that the model can be told.
+ * note begins, at the mark; whatever could still become the mark is held back, and so is the
+ * beginning of a block of code that the note may be in. A note that is no JSON is handed on as text,
+ * so that the model can be told.
  */
 export async function* chunksOf(stream: AsyncIterable<string>): AsyncGenerator<Chunk> {
   let rest = "";
@@ -54,7 +117,8 @@ export async function* chunksOf(stream: AsyncIterable<string>): AsyncGenerator<C
     rest += text;
     if (noting) continue;
     const at = rest.indexOf(core.mark);
-    const end = at >= 0 ? at : rest.length - beginning(rest);
+    const upTo = at >= 0 ? at : rest.length - beginning(rest);
+    const end = upTo - fence.exec(rest.slice(0, upTo))![0].length;
     if (end > 0) yield { kind: "text", text: rest.slice(0, end) };
     if (at >= 0) {
       yield { kind: "spoken" };
@@ -62,9 +126,12 @@ export async function* chunksOf(stream: AsyncIterable<string>): AsyncGenerator<C
     }
     rest = rest.slice(at >= 0 ? at + core.mark.length : end);
   }
-  if (noting) yield { kind: "note", input: parsed(rest) };
+  if (noting) yield parsed(rest);
   else if (rest !== "") yield { kind: "text", text: rest };
 }
+
+/** The beginning of a block of code, at the end of a text. */
+const fence = /(`{1,3}\w*\s*)?$/;
 
 /** How many of the last characters may be the beginning of the mark. */
 function beginning(text: string): number {
@@ -74,11 +141,16 @@ function beginning(text: string): number {
   return 0;
 }
 
-/** The object in a text. Models may put it in a block of code, or close the mark behind it. */
-function parsed(text: string): unknown {
+/** The object in a text. Models may put it in a block of code, or close the mark behind it. They may
+ * also write the mark and then have nothing to note. */
+function parsed(text: string): Chunk {
+  const [from, to] = [Math.max(0, text.indexOf("{")), text.lastIndexOf("}") + 1];
+  const around = (text.slice(0, from) + text.slice(to)).replace(core.mark.replace("<", "</"), "");
+  const alone = /^\s*(`{1,3}\w*)?\s*`{0,3}\s*$/.test(around);
   try {
-    return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    const input: unknown = alone && to === 0 ? {} : JSON.parse(text.slice(from, to));
+    return { kind: "note", input, ...(alone ? {} : { stray: true }) };
   } catch {
-    return text;
+    return { kind: "note", input: text };
   }
 }

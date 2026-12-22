@@ -111,8 +111,8 @@ person says something else first, it is gone. And a "yes" that comes after we ha
 answer to the question before that: it is asked again.
 
 If the call to the model fails while a reply is being read, or somebody coughs, the question stays open and their reply
-is read again. After three questions without a clear yes or no the engine stops asking and tells the model so, but not
-before it has understood the third reply. If they ask for it again, it starts afresh.
+is read again. After three questions without a clear yes or no the engine stops asking by itself, but not before it has
+understood the third reply. The model is told, and if they still want it, noting so has the question put again.
 
 A button skips the reading, and gives the trust `verified`. On a phone a key does the same, also while the question is
 still being read out: the voice stops, and the key counts if the last value had been heard by then.
@@ -123,9 +123,10 @@ It gets a prompt in three parts: instructions that never change, the conversatio
 which comes last. Providers can cache the first two, which saves time before the first word.
 
 It gets no tools. It writes what it wants to say, as plain text. If there is anything to note, it goes on with the mark
-`<note>` and one JSON object:
+`<penny-note>` and one JSON object:
 
-- `facts`: what they said, each with a quote; `want` and `drop`: what they ask for, or no longer want
+- `facts`: what they said, each with a quote
+- `want` and `drop`: what they ask for, the first of it on top, and what they no longer want
 - `asked`: what it has just asked them for
 - `suppose`: a lookup with other values, for "and for fifty people?"
 - `wait`, `human`, `bye`: they need a moment, a person, or nothing more
@@ -140,9 +141,20 @@ Your functions are not tools either. The model does not see them and cannot call
 and the engine decides what follows from it.
 
 What it writes is checked: facts that do not exist, dates that are not dates, quotes that nobody said, choices that
-nobody offered. It is told about mistakes, and gets another turn, at most twice for each time that the person speaks. A
-note that says again what is known already changes nothing and starts nothing. And whatever the model does, it is called
-at most eight times before the person speaks again.
+nobody offered, fields in the wrong shape. It is told about mistakes, and gets another turn before a yes is asked for, at
+most twice for each time that the person speaks. If the mark turns up in what people say or in what your code returns,
+the model is shown it in another form, so a text that it reads out cannot pass for its own note.
+
+A correction may be noted late, for example after the model has asked back. Any words that they have said since the old
+value was noted are good for a new one. Older words are not, or else a quote could bring back what has been corrected.
+
+A note that says again what is known already changes nothing and starts nothing. It is different when people *ask* again.
+Then what they want comes first once more, what did not work is tried again, and what is done can be done another time,
+after a new yes if it takes one.
+
+Whatever the model does, it is called at most eight times in a row while the person says nothing and your application
+supplies nothing new. On a voice, a check-in after a long silence is one more call each time, `pace.nudges` of them and
+the goodbye.
 
 **There are no phrase lists.** The engine normalizes text to find a quote in it and to compare a guess with what was said
 in the end. It cuts text into sentences by the Unicode rules. It never looks for particular words, and there is no place
@@ -162,11 +174,15 @@ Most of the time it does not come to that:
   talking, they are thrown away. Your code is never started on a guess.
 - Lookups run at the same time as each other and as the model. The engine waits for the ones that matter for the answer
   before it asks the model again, and not for those that work quietly in the background.
-- If a sentence breaks off and nobody interrupted it, the rest of that reply is dropped, and the model is asked to finish
-  what it was saying. Going on with the next sentence would leave a hole. A question of the engine that was to follow is
-  put after that.
+- If a sentence breaks off and nobody interrupted it, or a cough cuts an answer short, the rest of that reply is dropped,
+  and the model is asked to finish what it was saying. Going on with the next sentence would leave a hole. A question of
+  the engine that was to follow is put after that.
 - The result of a what-if stays with the model until people have heard an answer, also if they cough or ask back.
+- A filler does not count as an answer. If the model only takes notes behind one, it is asked for the words.
 - Acts are announced at once, because the person has just agreed to them.
+- If a call to the model fails, it is made once more, and after that `fallback` is said. If the provider declines a
+  request, asking the same again would not help. So `fallback` is said at once, and the model no longer sees the words
+  that it was about. Some providers would otherwise decline everything that follows as well.
 
 A filler is worth little when an answer is fast, and something when it is slow. In a study with 54 people and virtual
 agents, natural fillers made delays of 4 and 6.5 seconds feel shorter, and made no difference at 1.5 seconds

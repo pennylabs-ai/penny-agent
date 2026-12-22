@@ -208,6 +208,7 @@ partial def op (o : Op) (es : List Ex) (min : Nat) : P Format := do
     return "`" ++ body.foldl (· ++ ·) nil ++ "`"
   | .strIsEmpty, [a] => return par 9 min f!"{← ex a 9} === \"\""
   | .strJoin, [l, s] => method l "join" [s]
+  | .strSplit, _ => helper "split" es
   | .strContains, _ => helper "has" es
   | .strLower, _ => helper "lower" es
   | .strTrim, _ => helper "trim" es
@@ -450,7 +451,7 @@ def decl (d : Decl) : P Format := do
 
 /-- The names of `prelude.ts` that the program really uses. -/
 def preludeNames : List String :=
-  ["div", "filterMap", "findSome", "has", "lower", "mapSome", "mod", "same", "takeWhile", "toList", "trim",
+  ["div", "filterMap", "findSome", "has", "lower", "mapSome", "mod", "same", "split", "takeWhile", "toList", "trim",
    "unreachable", "withDefaults"]
 
 def occurs (needle hay : String) : Bool := (hay.splitOn needle).length > 1

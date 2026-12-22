@@ -66,11 +66,12 @@ change is checked against stored traces from Lean, and against new random conver
 and after each one the whole state has to be the same.
 
 **That the TypeScript around the core does its part.** It calls the models, runs your code, keeps the time and passes on
-words. It is written by hand and small, and it is tested with a scripted model and an artificial clock. Random tests run
-every time. One sends 1,500 conversations through the core alone, with events that come twice, late or not at all.
-The other plays 300 through everything: a model that notes nonsense or is down, a voice that falls silent, a screen that
-is gone, code that fails, and somebody who interrupts and presses keys. It compares what was done and what counts as
-heard with what really came out, and it checks that nobody is left waiting for the rest of an answer.
+words. It is written by hand and small, and it is tested with a scripted model and an artificial clock. Two random tests
+look for things that must not happen, every time. One sends 1,500 conversations through the core alone, with events that
+come twice, late or not at all. The other plays 300 through everything: a model that notes nonsense or is down, a voice
+that falls silent, a screen that is gone, code that fails, and somebody who interrupts and presses keys. It compares what
+was done and what counts as heard with what really came out, and it checks that nobody is left waiting for the rest of an
+answer.
 
 **That nothing is left out of a reply.** It is proved that the model which reads a yes gets words that the person said
 after the question. That it gets all of them is tested. So "yes" is not read without the "but not on Friday" that came
@@ -84,7 +85,11 @@ was answered. After a "done", the model may note once more that they want it, or
 looked up again. That neither does the work a second time is tested.
 
 **That conversations go well.** Digressions, corrections, interruptions, coughs and long silences have tests of their
-own. They show what the engine does. They do not show how well a model plays its part.
+own. A third random test plays 300 conversations with somebody who wants a table and answers what they are asked, while
+now and then the voice drops out, they cough, or a call fails. The model in it is a program that does what a good one
+would. Everybody has to get an answer to everything they ask, and the table if they say yes, without long silences and
+without hearing the same thing over and over. This shows what the engine does. It does not show how well a real model
+plays its part.
 
 ## What is neither
 

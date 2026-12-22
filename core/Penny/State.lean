@@ -30,6 +30,8 @@ structure Known where
   firm : Bool := false
   /-- Work that changed something has put it out of date. It no longer counts. -/
   spent : Bool := false
+  /-- What they say from this turn on, they say after it was noted, and it can correct it. -/
+  turn : Nat := 0
 deriving Repr, DecidableEq
 
 /-- Application code that is running. -/
@@ -46,6 +48,8 @@ structure Run where
   late : Bool := false
   /-- A what-if: the result is told to the model, and changes nothing that we know. -/
   aside : Bool := false
+  /-- While it was being done, they asked for it once more. -/
+  again : Bool := false
 deriving Repr, DecidableEq
 
 structure Failure where
@@ -160,8 +164,9 @@ deriving Repr, DecidableEq
 /-- All that a model can hand to the engine besides words to say. -/
 structure Notes where
   facts : List Note := []
-  want : Option String := none
-  drop : Option String := none
+  /-- What they ask for. What they want most comes first. -/
+  want : List String := []
+  drop : List String := []
   /-- The facts it has just asked them for. -/
   asked : List String := []
   suppose : List Suppose := []
@@ -277,6 +282,9 @@ structure State where
   asides : List Aside := []
   /-- Everything said, oldest first. -/
   talk : List Turn := []
+  /-- Turns of theirs that the model has declined to answer. They are not shown to it again, or else it
+  would decline for ever. -/
+  hidden : List Nat := []
   /-- News of finished work that the person has yet to be told. -/
   receipts : List Turn := []
   /-- Heard, and waiting for a yes. -/
@@ -308,7 +316,7 @@ structure State where
   person : Bool := false
   /-- The person is waiting for us, and must hear something by this time. -/
   owed : Option Time := none
-  /-- They have said something, and have not heard a word from us since. -/
+  /-- They have said something, and have not had an answer since. A filler is none. -/
   unanswered : Bool := false
   fillers : Nat := 0
   /-- How often in a row we were not heard to the end, although nobody interrupted us. -/

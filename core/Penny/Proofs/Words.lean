@@ -402,12 +402,14 @@ def Note.remarks (n : Note) (fact : String) : List String :=
   [ "You cannot note " ++ fact ++ ".",
     "It is too early for " ++ fact ++ ".",
     n.value.text ++ " is not one of the choices for " ++ fact ++ ".",
+    "That is too old to change " ++ fact ++ ". Quote what they have said since, or ask them.",
     "\"" ++ n.quote ++ "\" is too old for " ++ fact ++ ". They have to say it again.",
     "They did not say \"" ++ n.quote ++ "\" for " ++ fact ++ "." ]
 
 /-- What can be said about a wish. -/
 def wantRemarks (want : String) : List String :=
   [ "They cannot ask for " ++ want ++ ".",
+    want ++ " is being done already.",
     want ++ " is done already, with the same values." ]
 
 /-- What can be said about a what-if. -/
@@ -418,13 +420,17 @@ def Suppose.remarks (x : Suppose) : List String :=
     x.fact ++ " has been tried too often.",
     "There is not enough to look up " ++ x.fact ++ " yet." ]
 
+/-- What can be said about the facts in a note. -/
+def Agent.remarks (a : Agent) (facts : List Note) : List String :=
+  a.facts.flatMap fun f => facts.flatMap fun n => n.remarks f.name
+
 /-- Every line that can be said about these notes. It is not made from what is known, but only from the
 names in the configuration and from what the model itself has written. -/
 def remarks (a : Agent) (notes : Notes) : List String :=
   notes.faults
-    ++ (a.facts.flatMap fun f => notes.facts.flatMap fun n => n.remarks f.name)
-    ++ notes.want.toList.flatMap wantRemarks
-    ++ notes.suppose.flatMap Suppose.remarks
+    ++ a.remarks notes.facts
+    ++ notes.want.flatMap wantRemarks
+    ++ notes.suppose.flatMap fun x => x.remarks ++ a.remarks x.given
 
 /-- From `s` to `t` only some of these lines were added to what the model has to correct. -/
 def Adds (lines : List String) (s t : State) : Prop :=
@@ -488,14 +494,33 @@ theorem takeNote_adds (f : Fact) (n : Note) (s : State) :
     | exact kept _ _ _ | exact said _ _ | exact supplant_adds f _ s | exact .none rfl
     | exact .one (by simp [Note.remarks])
 
-theorem want_adds (name : Option String) (shown : List String) (new : Bool) (s : State) :
-    Adds (name.toList.flatMap wantRemarks) s (want a name shown new s) := by
+theorem want_adds (shown : List String) (new : Bool) (w : String) (s : State) :
+    Adds (wantRemarks w) s (want a shown new w s) := by
   unfold want
-  dsimp only
-  repeat' split
-  all_goals first | exact .none rfl | exact .one (by simp [wantRemarks])
+  split
+  · exact .one (by simp [wantRemarks])
+  · rename_i f find
+    have name : f.name = w := by
+      split at find
+      · exact (Agent.find_mem find).2
+      · cases find
+    unfold urge retry
+    dsimp only
+    repeat' split
+    all_goals first | exact .none rfl | exact .one (by simp [wantRemarks, name])
 
-theorem suppose_adds (x : Suppose) (s : State) : Adds x.remarks s (suppose a now s x) := by
+theorem takeAll_adds (notes : List Note) (s : State) :
+    Adds (a.remarks notes) s (takeAll a now notes s) := by
+  refine .foldl fun s f hf => ?_
+  split
+  · rename_i n found
+    refine (takeNote_adds f n s).wider fun line hl => ?_
+    simp only [Agent.remarks, List.mem_flatMap]
+    exact ⟨f, hf, n, List.mem_of_find?_eq_some found, hl⟩
+  · exact .none rfl
+
+theorem suppose_adds (x : Suppose) (s : State) :
+    Adds (x.remarks ++ a.remarks x.given) s (suppose a now s x) := by
   unfold suppose
   split
   · exact .one (by simp [Suppose.remarks])
@@ -506,7 +531,40 @@ theorem suppose_adds (x : Suppose) (s : State) : Adds x.remarks s (suppose a now
     all_goals first
       | exact .one (by simp [Suppose.remarks, name])
       | exact .none rfl
+      | (intro line hl
+         rcases List.mem_append.mp hl with hl | hl
+         · exact .inl hl
+         · refine .inr (List.mem_append.mpr (.inr ?_))
+           exact (takeAll_adds x.given _ line hl).resolve_left (by simp))
       | unfold launch; dsimp only; split <;> exact .none rfl
+
+theorem handOff_refused (reason : String) (s : State) : (handOff reason s).refused = s.refused := by
+  unfold handOff abandon
+  dsimp only
+  split <;> rfl
+
+theorem honour_adds {lines : List String} (s : State) : Adds lines s (honour a now s) := by
+  refine .none ?_
+  unfold honour
+  cases found : (agenda a s).findSome? _ with
+  | none => rfl
+  | some u =>
+    obtain ⟨t, _, hm⟩ := List.exists_of_findSome?_eq_some found
+    split at hm
+    · split at hm
+      · cases hm
+        unfold perform
+        dsimp only
+        cases a.find _ with
+        | none => rfl
+        | some f =>
+          simp only [Option.map_some, Option.getD_some]
+          unfold start launch tellWait utter
+          dsimp only
+          repeat' split
+          all_goals rfl
+      · cases hm
+    · cases hm
 
 /-- **What is known does not get into what the model is told about its mistakes.** Every line that is
 added when notes are taken is one of the `remarks`, and those are made without the state. So a secret
@@ -518,29 +576,30 @@ theorem mistakes_kept (shown : List String) (notes : Notes) (s : State) :
       { s with unread := false, refused := s.refused ++ notes.faults } :=
     fun line hl => (List.mem_append.mp hl).imp id fun hl => by simp [remarks, hl]
   have facts : ∀ s, Adds (remarks a notes) s (takeAll a now notes.facts s) := by
-    refine fun s => .foldl fun s f hf => ?_
-    split
-    · rename_i n found
-      refine (takeNote_adds f n s).wider fun line hl => ?_
-      simp only [remarks, List.mem_append, List.mem_flatMap]
-      exact .inl (.inl (.inr ⟨f, hf, n, List.mem_of_find?_eq_some found, hl⟩))
-    · exact .none rfl
-  have wants : ∀ new s, Adds (remarks a notes) s (want a notes.want shown new s) := by
-    refine fun new s => (want_adds _ _ new s).wider fun line hl => ?_
+    refine fun s => (takeAll_adds notes.facts s).wider fun line hl => ?_
     simp only [remarks, List.mem_append]
-    exact .inl (.inr hl)
+    exact .inl (.inl (.inr hl))
+  have wants : ∀ new p s, Adds (remarks a notes) s
+      ((notes.want.filter p).reverse.foldl (fun s w => want a shown new w s) s) := by
+    refine fun new p s => .foldl fun s w hw => (want_adds shown new w s).wider fun line hl => ?_
+    simp only [remarks, List.mem_append, List.mem_flatMap]
+    exact .inl (.inr ⟨w, (List.mem_filter.mp (List.mem_reverse.mp hw)).1, hl⟩)
   have supposed : ∀ s, Adds (remarks a notes) s (notes.suppose.foldl (suppose a now) s) := by
     refine fun s => .foldl fun s x hx => (suppose_adds x s).wider fun line hl => ?_
     simp only [remarks, List.mem_append, List.mem_flatMap]
-    exact .inr ⟨x, hx, hl⟩
-  refine .then_ (.then_ (.then_ faults (facts _)) (wants s.unread _)) (.then_ (supposed _) ?_)
+    exact .inr ⟨x, hx, List.mem_append.mp hl⟩
+  have handed : ∀ u v : State, v.refused = u.refused →
+      Adds (remarks a notes) u (handOff "they need a person" (honour a now v)) :=
+    fun u v same => .then_ (.then_ (.none same) (honour_adds v)) (.none (handOff_refused _ _))
+  have taken : ∀ p, Adds (remarks a notes) s (notes.suppose.foldl (suppose a now)
+      ((notes.want.filter p).reverse.foldl (fun v w => want a shown s.unread w v)
+        (takeAll a now notes.facts { s with unread := false, refused := s.refused ++ notes.faults }))) :=
+    fun p => .then_ (.then_ (.then_ faults (facts _)) (wants s.unread p _)) (supposed _)
   unfold takeNotes
   dsimp only
   split
-  · unfold handOff abandon
-    dsimp only
-    split <;> exact .none rfl
-  · exact .none rfl
+  · exact .then_ (taken _) (handed _ _ rfl)
+  · split <;> exact .then_ (taken _) (.none rfl)
 
 end
 

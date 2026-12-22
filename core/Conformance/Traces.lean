@@ -241,6 +241,12 @@ def note (a : Agent) (s : State) : Gen Note := do
     | _ => pure v
   return { fact := name, value := v, quote := ← quote s }
 
+/-- Something they can ask for, or that they want already. -/
+def wish (a : Agent) (s : State) : Gen String := do
+  match ← below 20 with
+  | 0 => one names
+  | n => oneOf (if n < 7 then s.wants else a.can) (one names)
+
 def notes (a : Agent) (s : State) : Gen Notes := do
   let lookups := (a.facts.filter fun f => f.work.isSome && !f.acts).map (·.name)
   let suppose : Gen Suppose := return {
@@ -248,9 +254,8 @@ def notes (a : Agent) (s : State) : Gen Notes := do
     given := ← many 3 (note a s) }
   return {
     facts := ← many 4 (note a s)
-    want := ← maybe? (if s.wants.isEmpty then 85 else 20)
-      (if ← chance 95 then oneOf a.can (one names) else one names)
-    drop := ← maybe? 6 (oneOf s.wants (one names))
+    want := ← if ← chance (if s.wants.isEmpty then 85 else 20) then many 2 (wish a s) else pure []
+    drop := ← if ← chance 6 then many 2 (oneOf s.wants (one names)) else pure []
     asked := ← match ← below 3 with
       | 0 => some? 60 (missing a s)
       | 1 => some? 30 (a.facts.map (·.name))
@@ -282,7 +287,7 @@ def likely (a : Agent) (s : State) : Gen (List Event) := do
     unless t.noted do
       out := out ++ [.spoke t.id (← one texts), .noted t.id (← notes a s), .noted t.id (← notes a s)]
     out := out ++ [.thought t.id]
-    if ← chance 10 then out := out ++ [.lost t.id]
+    if ← chance 10 then out := out ++ [.lost t.id (← chance 30)]
     if t.question.isSome && t.reading.isNone then
       let r ← one [Reading.yes, .yes, .yes, .no, .other]
       out := out ++ [.read t.id r, .read t.id r]
@@ -311,7 +316,7 @@ def noise (a : Agent) (s : State) : Gen Event := do
   | 6 => return .read (← anyId s) (← one [.yes, .no, .other])
   | 7 => return .noted (← anyId s) (← notes a s)
   | 8 => return .thought (← anyId s)
-  | 9 => return .lost (← anyId s)
+  | 9 => return .lost (← anyId s) (← chance 30)
   | 10 => return .ran (← anyId s) (← outcome)
   | 11 =>
     let name ← if ← chance 80 then oneOf (a.facts.map (·.name)) (one names) else one names
@@ -368,10 +373,11 @@ def prelude : List Json :=
   let case (name : String) (args : List Json) (value : Json) : Json :=
     Json.mkObj [("kind", "prelude"), ("name", name), ("args", Json.arr args.toArray), ("value", value)]
   let nats := [0, 1, 2, 7, 10, 9007199254740991]
-  let strings := ["", " ", "a", "A", "aa", "aba", "ab", "İ", "é", "É", "日本", "本", "😀", "a😀b", "$&", "\\n"]
+  let strings := ["", " ", "a", "A", "aa", "aaa", "aba", "ab", "aabaaab", "aab", "İ", "é", "É", "日本", "本", "😀", "a😀b", "$&", "\\n"]
   (nats.flatMap fun a => nats.flatMap fun b =>
       [case "div" [wire a, wire b] (wire (a / b)), case "mod" [wire a, wire b] (wire (a % b))])
     ++ (strings.flatMap fun a => strings.map fun b => case "has" [wire a, wire b] (wire (Text.has a b)))
+    ++ (strings.flatMap fun a => strings.map fun b => case "split" [wire a, wire b] (wire (a.splitOn b)))
     ++ (nats.map fun n => case "takeSmall" [wire nats, wire n] (wire (nats.takeWhile fun x => x < n)))
 
 def main (args : List String) : IO Unit := do

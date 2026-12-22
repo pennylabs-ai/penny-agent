@@ -48,7 +48,7 @@ inductive Op
   | not | and | or
   | eq (ty : Ty) | ne (ty : Ty) | lt | le
   | add | sub | mul | div | mod | min | max | intSub | intNeg | natToInt
-  | strAppend | strIsEmpty | strJoin | strContains | strLower | strTrim | strOfNat | strOfInt
+  | strAppend | strIsEmpty | strJoin | strSplit | strContains | strLower | strTrim | strOfNat | strOfInt
   | listAppend | listIsEmpty | listLength | listMap | listFilter | listFilterMap | listFlatMap
   | listAny | listAll | listFind | listFindSome | listTakeWhile | listContains | listFoldl | listReverse
   | listHead | listLast | listTake | listDrop

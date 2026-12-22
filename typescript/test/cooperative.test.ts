@@ -41,6 +41,8 @@ const timesFor = (guests: number) => (guests % 2 === 0 ? ["7 PM", "8:30 PM"] : [
 const sentences = (text: string) => text.match(/[^.?!]+[.?!]/g)?.map((s) => s.trim()) ?? [];
 /** All of it was said, perhaps without the last full stop. */
 const has = (text: string, answer: string) => sentences(answer).every((s) => text.includes(s.slice(0, -1)));
+/** What was said besides fillers. */
+const answer = (text: string) => FILLERS.reduce((rest, filler) => rest.replaceAll(filler, ""), text).trim();
 const last = (text: string, what: RegExp) => [...text.matchAll(what)].at(-1);
 
 /** One conversation: what was said, and what went wrong. */
@@ -157,12 +159,11 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
       messages.slice(from).flatMap((m) => (m.who === who ? m.text : [])).join(" ");
     const end = messages.findLastIndex((m) => m.who === "person");
     const newest = messages[end]?.text ?? "";
-    const answered = FILLERS.reduce((text, filler) => text.replaceAll(filler, ""), said("agent", end)).trim();
-    const fresh = end >= 0 && answered === "";
+    const fresh = end >= 0 && answer(said("agent", end)) === "";
 
     const words: string[] = [];
-    const say = (answer: string, at: number) =>
-      words.push(...sentences(answer).filter((s) => !has(said("agent", at), s) && !words.includes(s)));
+    const say = (text: string, at: number) =>
+      words.push(...sentences(text).filter((s) => !has(said("agent", at), s) && !words.includes(s)));
     const asked = (what: RegExp) => messages.flatMap(({ who, text }, at) =>
       (who === "person" ? [...text.matchAll(what)].map(([, n = ""]) => ({ n, at })) : []));
     for (const { n, at } of asked(/dish (\d+)/g)) say(soup(n), at);
@@ -304,10 +305,10 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
   const expects = (text: string) => {
     latest = "";
     const now = (turn = speaks());
-    debts = debts.filter(({ what }) => !["a word", "a question"].includes(what));
+    debts = debts.filter(({ what }) => !["an answer", "a question"].includes(what));
     const owe = (what: string, paid: (heard: string) => boolean) =>
       debts.push({ what, paid: () => paid(heard.slice(now.from)) });
-    owe("a word", (heard) => heard !== "");
+    owe("an answer", (heard) => answer(heard) !== "");
     for (const [what, n = ""] of text.matchAll(/dish (\d+)/g)) owe(what, (heard) => has(heard, soup(n)));
     for (const [what, n = ""] of text.matchAll(/for (\d+)\?/g)) {
       owe(`the price ${what}`, (heard) => has(heard, priced(n)) || has(heard, unpriced(n)));
@@ -367,7 +368,7 @@ async function play(seed: number): Promise<{ seed: number; failure: string; trac
     if (wants || booked || roll > 4) return done && booked ? "Bye." : aside();
     wants = true;
     // If they have heard nothing since they last spoke, it is all one message, and the question is the same.
-    if (FILLERS.reduce((text, filler) => text.replaceAll(filler, ""), heard.slice(turn.from)).trim()) puts.clear();
+    if (answer(heard.slice(turn.from))) puts.clear();
     if (wish.guests === undefined && r.chance(0.3)) return "I would like to book a table.";
     wish.guests = r.chance(0.2) ? 9 + r.below(4) : 2 + r.below(7);
     const at = r.chance(0.5) ? ` at ${(wish.time = r.one(timesFor(wish.guests)))}` : "";

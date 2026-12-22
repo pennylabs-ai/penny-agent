@@ -255,6 +255,12 @@ def Fact.given (f : Fact) : Bool :=
   | .pick _ => true
   | _ => false
 
+/-- Only the application can supply it. -/
+def Fact.supplied (f : Fact) : Bool :=
+  match f.how with
+  | .given => true
+  | _ => false
+
 def Agent.isAct (a : Agent) (fact : String) : Bool :=
   ((a.find fact).map fun f => f.acts).getD false
 

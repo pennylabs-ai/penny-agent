@@ -9,12 +9,13 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import * as core from "../src/core.ts";
-import { div, has, mod, takeWhile } from "../src/prelude.ts";
+import { div, has, mod, split, takeWhile } from "../src/prelude.ts";
 
 const prelude: Record<string, (...args: any[]) => unknown> = {
   div,
   mod,
   has,
+  split,
   takeSmall: (xs: readonly number[], n: number) => takeWhile(xs, (x) => x < n),
 };
 

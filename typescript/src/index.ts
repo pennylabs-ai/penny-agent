@@ -9,7 +9,7 @@ export { Conversation, replay, systemClock } from "./conversation.ts";
 export type { Clock, ConversationOptions, Entry, Output } from "./conversation.ts";
 export { delays } from "./delays.ts";
 export type { Delay } from "./delays.ts";
-export { chunksOf, readingOf, readingPrompt } from "./model.ts";
+export { chunksOf, Declined, readingOf, readingPrompt, turnsOf, withoutThoughts } from "./model.ts";
 export type { Chunk, Model, Request } from "./model.ts";
 export type { Line } from "./scripted.ts";
 export { Voice, voicePace } from "./voice.ts";

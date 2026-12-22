@@ -394,11 +394,12 @@ theorem secrets_kept (s : State) : brief a (s.wear d) = brief a s := by
         simp only [Option.map_some]
         have : (q.wear d).replied (s.wear d) = q.replied s := talk_wear d s _ fun _ => rfl
         rw [this]
+        simp only [wornLine_wear]
         rfl
     have turns : turnLines (s.wear d) = turnLines s := by
       unfold turnLines State.wear
       dsimp only
-      rw [List.getLast?_map]
+      rw [List.getLast?_map, ← List.map_reverse, List.takeWhile_map, List.any_map]
       cases s.talk.getLast? <;> rfl
     have asides : (((s.wear d).asides.filter fun x => !x.told (s.wear d)).map fun x => x.text)
         = (s.asides.filter fun x => !x.told s).map fun x => x.text := by
@@ -754,7 +755,10 @@ theorem locks_hold (s : State) : brief (a.lock s.known) s = brief a s := by
       simp only [plan_lock, this, funext isConfirm_lock]
     have question : questionLines (a.lock s.known) s = questionLines a s := by
       unfold questionLines
-      simp only [wantsButton_lock]
+      have worn : ∀ q : Question,
+          ((a.lock s.known).find q.fact).map (fun f => wornLine f s) = (a.find q.fact).map fun f => wornLine f s :=
+        fun q => asked_lock _ (fun f => by unfold wornLine; rw [lock_name]) q.fact
+      simp only [wantsButton_lock, worn]
     unfold situation
     rw [known_, open_, deeds, wants, shelved, closing, question]
   unfold brief

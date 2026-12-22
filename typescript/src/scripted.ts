@@ -1,5 +1,5 @@
 import type * as core from "./core.ts";
-import type { Chunk, Model, Request } from "./model.ts";
+import { type Chunk, Declined, type Model, type Request } from "./model.ts";
 
 /** What a scripted model does when it is asked: say something, note something, or both. */
 export interface Line {
@@ -8,7 +8,10 @@ export interface Line {
   readonly note?: unknown;
   /** Milliseconds until the first word. */
   readonly after?: number;
+  /** The call fails, after the words in `say` if there are any. */
   readonly fail?: boolean;
+  /** The model declines to answer, as providers do when a safety check stops it. */
+  readonly decline?: boolean;
 }
 
 /** A model that follows a script, for tests and for trying things out without a provider. */
@@ -48,8 +51,9 @@ export class ScriptedModel implements Model {
     const line = typeof next === "function" ? next(request) : next;
     if (line.after !== undefined) await this.#sleep(line.after);
     if (signal.aborted) return;
-    if (line.fail) throw new Error("the model failed, as scripted");
     if (line.say !== undefined) yield { kind: "text", text: line.say };
+    if (line.fail) throw new Error("the model failed, as scripted");
+    if (line.decline) throw new Declined();
     yield { kind: "spoken" };
     if (line.note !== undefined) yield { kind: "note", input: line.note };
   }

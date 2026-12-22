@@ -337,6 +337,7 @@ partial def toApp (e : Expr) : ExtractM Ex := do
   | (``ToString.toString, #[t, _, a]) => text t a
   | (``String.isEmpty, #[a]) => op1 .strIsEmpty a
   | (``String.intercalate, #[s, l]) => op2 .strJoin l s
+  | (``String.splitOn, #[a, b]) => op2 .strSplit a b
   | (``String.toLower, #[a]) => op1 .strLower a
   -- lists
   | (``List.nil, _) => return .list []

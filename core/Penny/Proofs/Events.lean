@@ -16,28 +16,40 @@ theorem forget_changes (facts : List String) (s : State) :
     Changes a e 0 s { s with known := forget s.known facts } :=
   .one (.forget s _)
 
-theorem want_changes (name : Option String) (shown : List String) (new : Bool) (s : State) :
-    Changes a e 0 s (want a name shown new s) := by
+theorem want_changes (shown : List String) (new : Bool) (w : String) (s : State) :
+    Changes a e 0 s (want a shown new w s) := by
   unfold want
   split
-  · exact .refl s
-  · rename_i w
+  · exact refuse_changes _ s
+  · rename_i f _
     split
     · exact .refl s
     · split
-      · exact refuse_changes _ s
-      · dsimp only
+      · unfold urge
         split
+        · split
+          · refine .one (.runs s _ s.failures ?_ (fun x h => .inl ⟨x, h, rfl, rfl⟩) ?_
+              (fun x h broke => .inl ⟨x, h, rfl, broke⟩))
+            · intro x h
+              obtain ⟨y, hy, rfl⟩ := List.mem_map.mp h
+              refine ⟨y, hy, ?_⟩
+              split <;> exact ⟨rfl, rfl, rfl⟩
+            · intro x h ha hl _
+              refine .inl ⟨_, List.mem_map.mpr ⟨x, h, rfl⟩, ?_⟩
+              split <;> exact ⟨rfl, rfl, ha, hl⟩
+          · exact refuse_changes _ s
+        · exact .then_ (.same {}) (retry_changes _ _)
+      · split
         · exact .refl s
         · split
           · exact .refl s
           · split
             · exact refuse_changes _ s
-            · exact .then_ (forget_changes [w] s) (.same {})
+            · exact .then_ (.then_ (forget_changes [w] s) (.same {})) (retry_changes _ _)
 
-theorem want_same (name : Option String) (shown : List String) (new : Bool) (s : State) :
-    (want a name shown new s).thought = s.thought := by
-  unfold want refuse
+theorem want_same (shown : List String) (new : Bool) (w : String) (s : State) :
+    (want a shown new w s).thought = s.thought := by
+  unfold want urge retry refuse
   dsimp only
   repeat' split
   all_goals rfl
@@ -50,22 +62,20 @@ theorem takeNotes_changes (shown : List String) (notes : Notes) (s : State) {t :
   have facts := takeAll_changes (a := a) (now := now) (e := e) notes.facts
     { s with unread := false, refused := s.refused ++ notes.faults }
     fun n hn => ⟨t, notes, thought, handed, List.mem_append.mpr (.inl hn)⟩
-  have supposed := foldl_changes (a := a) (e := e) (suppose a now) notes.suppose
+  have wants := fun all : List String => foldl_changes (a := a) (e := e) (fun v w => want a shown s.unread w v) all
+    (t := some t) (fun w _ v same => ⟨want_changes shown _ w v, (want_same shown _ w v).trans same⟩)
+    _ (facts.2.trans thought)
+  have supposed := fun all => foldl_changes (a := a) (e := e) (suppose a now) notes.suppose
     (t := some t) (fun x hx v same => ⟨suppose_changes x v fun n hn => ⟨t, notes, same, handed,
         List.mem_append.mpr (.inr (List.mem_flatMap.mpr ⟨x, hx, hn⟩))⟩,
-      (suppose_same x v).trans same⟩)
-    (want a notes.want shown s.unread
-      (takeAll a now notes.facts { s with unread := false, refused := s.refused ++ notes.faults }))
-    ((want_same _ _ _ _).trans (facts.2.trans thought))
-  have taken : Changes a e 0 s
-      (notes.suppose.foldl (suppose a now)
-        (want a notes.want shown s.unread
-          (takeAll a now notes.facts
-            { s with unread := false, refused := s.refused ++ notes.faults }))) :=
-    .then_ (.same {}) (.then_ facts.1 (.then_ (want_changes _ _ _ _) supposed.1))
+      (suppose_same x v).trans same⟩) _ (wants all).2
+  have taken := fun all =>
+    Changes.then_ (s := s) (.same {}) (.then_ facts.1 (.then_ (wants all).1 (supposed all).1))
   split
-  · exact .then_ taken (.then_ (.same {}) (handOff_changes _ _))
-  · exact .then_ taken (.same {})
+  · exact .then_ (taken _) (.then_ (.same {}) (.then_ (honour_changes _) (handOff_changes _ _)))
+  · split
+    · exact .then_ (taken _) (.same {})
+    · exact .then_ (taken _) (.same {})
 
 theorem endThought_changes (t : Thought) (s : State) : Changes a e 0 s (endThought t s) := by
   unfold endThought
@@ -638,7 +648,11 @@ theorem onCut_changes (id : Nat) (text : String) (s : State) (first : s.out = []
             (.inl (by split <;> rfl)) (.inl ⟨by split <;> rfl, by split <;> rfl⟩))
       split
       · exact mute
-      · exact .then_ mute (resume_changes _ _)
+      · split
+        · split
+          · exact .then_ mute (.then_ (dropThought_changes _) (.same {}))
+          · exact mute
+        · exact .then_ mute (resume_changes _ _)
 
 /-- An answer of application code ends its run. -/
 theorem ran_changes (r : Run) (outcome : Outcome) (s : State) (runs : List Run) (first : s.out = [])
@@ -690,11 +704,12 @@ theorem finish_changes (f : Fact) (w : Work) (r : Run) (value : Value) (s v : St
   unfold finish
   dsimp only
   generalize (w.changes.getD a.visible) = old
+  generalize (undisturbed (r.roots.filter _) v.known && !r.again) = same
   generalize (List.map (fun g => g.name) (a.facts.filter _)) = chosen
   have learned : Changes a (.ran r.id (.ok value)) 0 s
       { s with
         known :=
-          if undisturbed r.roots v.known = true then
+          if same = true then
             learn v.known { fact := f.name, value := value, trust := .verified, inputs := r.roots,
                             since := now, firm := true }
           else v.known } := by
@@ -767,13 +782,17 @@ theorem onRan_changes (id : Nat) (outcome : Outcome) (s : State) (first : s.out 
   · split <;> exact .then_ over (.same {})
   · split <;> exact .then_ over (.same {})
 
-theorem onLost_changes (call : Nat) (s : State) : Changes a e 0 s (onLost a call s) := by
+theorem onLost_changes (call : Nat) (declined : Bool) (s : State) :
+    Changes a e 0 s (onLost a call declined s) := by
   unfold onLost
   split
   · exact .refl s
   dsimp only
+  generalize (declined && _ : Bool) = final
+  generalize (if final = true then max 2 _ else _ : Nat) = lost
+  generalize (if (!final) = true then _ else _ : List Nat) = hidden
   refine .then_ (dropThought_changes s) (.then_ (t := { dropThought s with
-    lost := (dropThought s).lost + 1 }) (.same {}) ?_)
+    lost := lost, hidden := hidden }) (.same {}) ?_)
   split
   · exact .same {}
   · refine .then_ (.then_ (speak_changes a.fallback _)
@@ -823,7 +842,7 @@ theorem absorb_changes (e : Event) (s : State) (first : s.out = []) :
   · exact onRead_changes _ _ s first
   · exact quiet (onNoted_changes _ _ s)
   · exact quiet (onThought_changes _ s)
-  · exact quiet (onLost_changes _ s)
+  · exact quiet (onLost_changes _ _ s)
   · exact quiet (onRan_changes _ _ s first)
   · exact quiet (onTold_changes _ _ s)
   · exact quiet (.then_ (abandon_changes s) (.same {}))
@@ -864,12 +883,12 @@ theorem overdue_changes (s : State) : Changes a e 0 s (overdue a now s) := by
       · exact fun x hx broke => .inl ⟨x, List.mem_append.mpr (.inl hx), rfl, broke⟩
   have lost : ∀ v : State, Changes a e 0 v
       (match v.thought with
-      | some t => if t.since + a.pace.limit ≤ now then onLost a t.id v else v
+      | some t => if t.since + a.pace.limit ≤ now then onLost a t.id false v else v
       | none => v) := by
     intro v
     split
     · split
-      · exact onLost_changes _ v
+      · exact onLost_changes _ _ v
       · exact .refl v
     · exact .refl v
   have told : ∀ (runs : List Run) (v : State), Changes a e 0 v
@@ -885,7 +904,7 @@ theorem filler_changes (s : State) : Changes a e 0 s (filler a s) := by
   dsimp only
   refine .then_ (t := { s with owed := none }) (.same {}) ?_
   split
-  · exact tellWait_changes _ _
+  · exact .then_ (tellWait_changes _ _) (.same {})
   · exact .then_ (speak_changes _ _) (.same {})
 
 theorem idle_changes (s : State) : Changes a e 0 s (idle a now s) := by

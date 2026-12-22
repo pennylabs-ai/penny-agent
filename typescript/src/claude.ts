@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type * as core from "./core.ts";
-import { chunksOf, type Model, readingOf, readingPrompt } from "./model.ts";
+import { chunksOf, Declined, type Model, readingOf, readingPrompt, turnsOf } from "./model.ts";
 
 type Params = Anthropic.Beta.MessageCreateParamsStreaming;
 
@@ -25,7 +25,8 @@ export function claude(options: ClaudeOptions = {}): Model {
     max_tokens: maxTokens,
     output_config: { effort },
     ...(thinking === false ? { thinking: { type: "disabled" as const } } : {}),
-    // If a safety check declines a request, the API tries another model within the same call.
+    // For some of the requests that a safety check declines, the API tries another model within the
+    // same call.
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default" as const,
   };
@@ -43,7 +44,9 @@ export function claude(options: ClaudeOptions = {}): Model {
     for await (const event of stream) {
       if (event.type === "content_block_delta" && event.delta.type === "text_delta") yield event.delta.text;
     }
-    if ((await stream.finalMessage()).stop_reason === "refusal") throw new Error("the model declined to answer");
+    const reason = (await stream.finalMessage()).stop_reason;
+    if (reason === "refusal") throw new Declined();
+    if (reason !== "end_turn") throw new Error(`the answer was cut off (${reason})`);
   };
   return {
     reply({ prompt }, signal) {
@@ -65,22 +68,12 @@ export function claude(options: ClaudeOptions = {}): Model {
  * The conversation so far, and then where things stand. The part that never changes is marked for
  * the cache; the situation comes after the mark, because it is different every time.
  */
-function messagesOf({ messages, situation }: core.Prompt): Params["messages"] {
-  const out: { role: "user" | "assistant"; content: Anthropic.Beta.BetaTextBlockParam[] }[] = [];
-  const add = (role: "user" | "assistant", block: Anthropic.Beta.BetaTextBlockParam): void => {
-    const last = out.at(-1);
-    if (last?.role === role) last.content.push(block);
-    else out.push({ role, content: [block] });
-  };
-  if (messages[0]?.who !== "person") add("user", { type: "text", text: "(The conversation begins.)" });
-  messages.forEach(({ who, text }, i) => {
-    const last = i === messages.length - 1;
-    add(who === "person" ? "user" : "assistant", {
-      type: "text",
-      text,
-      ...(last ? { cache_control: { type: "ephemeral" as const } } : {}),
-    });
-  });
-  add("user", { type: "text", text: situation });
-  return out;
+function messagesOf(prompt: core.Prompt): Params["messages"] {
+  const messages = turnsOf(prompt).map(({ role, texts }) => ({
+    role,
+    content: texts.map((text): Anthropic.Beta.BetaTextBlockParam => ({ type: "text", text })),
+  }));
+  const before = messages.flatMap(({ content }) => content).at(-2);
+  if (before !== undefined) before.cache_control = { type: "ephemeral" };
+  return messages;
 }

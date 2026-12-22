@@ -1,6 +1,6 @@
 import * as core from "./core.ts";
 import { type Agent, chatPace, isChoices, isNo, valueOf, valuesOf } from "./define.ts";
-import type { Model } from "./model.ts";
+import { Declined, type Model } from "./model.ts";
 import { oneLine, plain, Sentences } from "./text.ts";
 
 /**
@@ -351,7 +351,7 @@ export class Conversation {
         }
         say(sentences.end());
         if (chunk.kind === "note") {
-          this.#take({ kind: "noted", call: id, notes: notesOf(this.#agent, chunk.input) });
+          this.#take({ kind: "noted", call: id, notes: notesOf(this.#agent, chunk.input, chunk.stray) });
         }
       }
       if (signal.aborted) return;
@@ -360,7 +360,7 @@ export class Conversation {
     } catch (error) {
       if (signal.aborted) return;
       this.#fail(error, "calling the model");
-      this.#take({ kind: "lost", call: id });
+      this.#take({ kind: "lost", call: id, declined: error instanceof Declined });
     } finally {
       this.#thoughts.delete(id);
     }
@@ -422,17 +422,37 @@ const now = (): string =>
 /* What the model writes is checked here, field by field. What makes no sense is reported back. */
 
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-const listOf = (x: unknown): readonly unknown[] => (Array.isArray(x) ? x : []);
 const textOf = (x: unknown): string =>
   typeof x === "string" ? x : typeof x === "number" || typeof x === "boolean" ? String(x) : "";
-const nameOf = (x: unknown): string | null => (typeof x === "string" && x !== "" ? x : null);
+const isText = (x: unknown): boolean => ["string", "number", "boolean"].includes(typeof x);
 
 /** @internal */
-export function notesOf(agent: Agent, input: unknown): core.Notes {
+export function notesOf(agent: Agent, input: unknown, stray = false): core.Notes {
   const faults: string[] = [];
-  const factsOf = (x: unknown): core.Note[] =>
-    listOf(x).flatMap((note): core.Note[] => {
-      if (!isRecord(note)) return [];
+  const record = isRecord(input) ? input : {};
+  if (!isRecord(input)) faults.push("The note was not a JSON object.");
+  if (stray) faults.push("They did not hear what you wrote behind the note. Words come before it.");
+  const rest = new Set(Object.keys(record));
+
+  /** A list in the note. One thing by itself will do as well. */
+  const listOf = (from: Record<string, unknown>, name: string, fits: (x: unknown) => boolean, what: string): unknown[] => {
+    rest.delete(name);
+    const value = from[name];
+    const all = value === undefined || value === null || value === "" ? [] : Array.isArray(value) ? value : [value];
+    if (!all.every(fits)) faults.push(`"${name}" has to be a list of ${what}.`);
+    return all.filter(fits);
+  };
+  const namesOf = (name: string): string[] => listOf(record, name, isText, "names").map(textOf).filter((x) => x !== "");
+  const flag = (name: string): boolean => {
+    rest.delete(name);
+    const value = record[name] ?? false;
+    if (![true, false, "true", "false"].includes(value as boolean)) faults.push(`"${name}" has to be true or left out.`);
+    return value === true || value === "true";
+  };
+  const isNote = (x: unknown): boolean => isRecord(x) && isText(x["fact"]) && isText(x["value"]);
+
+  const factsOf = (from: Record<string, unknown>, name: string): core.Note[] =>
+    (listOf(from, name, isNote, 'objects with "fact", "value" and "quote"') as Record<string, unknown>[]).flatMap((note): core.Note[] => {
       const fact = textOf(note["fact"]);
       const written = textOf(note["value"]);
       const quote = plain(textOf(note["quote"]));
@@ -451,19 +471,18 @@ export function notesOf(agent: Agent, input: unknown): core.Notes {
       faults.push(`"${written}" does not work for ${fact}${made.kind.hint === "" ? "" : `; write ${made.kind.hint}`}.`);
       return [];
     });
-  if (!isRecord(input)) faults.push("The note was not a JSON object.");
-  const record = isRecord(input) ? input : {};
-  return {
-    facts: factsOf(record["facts"]),
-    want: nameOf(record["want"]),
-    drop: nameOf(record["drop"]),
-    asked: listOf(record["asked"]).map(textOf),
-    suppose: listOf(record["suppose"]).flatMap((x) =>
-      isRecord(x) ? [{ fact: textOf(x["fact"]), given: factsOf(x["given"]) }] : [],
-    ),
-    wait: record["wait"] === true,
-    human: record["human"] === true,
-    bye: record["bye"] === true,
+  const notes = {
+    facts: factsOf(record, "facts"),
+    want: namesOf("want"),
+    drop: namesOf("drop"),
+    asked: namesOf("asked"),
+    suppose: (listOf(record, "suppose", isRecord, 'objects with "fact" and "given"') as Record<string, unknown>[])
+      .map((x) => ({ fact: textOf(x["fact"]), given: factsOf(x, "given") })),
+    wait: flag("wait"),
+    human: flag("human"),
+    bye: flag("bye"),
     faults,
   };
+  for (const name of rest) faults.push(`A note has no "${name}".`);
+  return notes;
 }

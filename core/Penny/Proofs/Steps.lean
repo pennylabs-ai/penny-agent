@@ -106,6 +106,9 @@ theorem failures_changes (s : State) (change : Failure → Failure)
 theorem insist_changes (fact : String) (s : State) : Changes a e 0 s (insist fact s) :=
   failures_changes s _ fun x => by split <;> exact ⟨rfl, rfl, rfl⟩
 
+theorem retry_changes (want : String) (s : State) : Changes a e 0 s (retry a want s) :=
+  failures_changes s _ fun x => by split <;> exact ⟨rfl, rfl, rfl⟩
+
 /-- If it was picked, it is one of the choices. -/
 def Offered (f : Fact) (value : Value) (s : State) : Prop :=
   ∀ list, f.how = .pick list → ∃ x ∈ s.known, x.fact = list ∧ ∃ item ∈ x.value.items, value = item.value
@@ -140,11 +143,12 @@ theorem keep_changes (f : Fact) (mem : f ∈ a.facts) (opens : f.open = true) (v
     · exact insist_changes _ s
     · exact .refl s
   · split
-    · exact .refl s
+    · exact refuse_changes _ s
     · split
       · rename_i ready
         have learned := Changes.one (e := e) (Change.learn s
-          { fact := f.name, value := value, trust := trust, inputs := f.gather s.known, since := now }
+          { fact := f.name, value := value, trust := trust, inputs := f.gather s.known, since := now
+            turn := s.nextId }
           (.noted f mem rfl opens low noting (gather_met ready) rfl offered))
         split
         · exact .then_ learned (.same {})
@@ -159,8 +163,8 @@ def Taking (s : State) (n : Note) : Prop :=
   ∃ t notes, s.thought = some t ∧ t.notes = some notes ∧ n ∈ notes.all
 
 /-- Their words are there, whether they are the latest or older ones that will do. -/
-theorem quoted_some {s : State} {old : Bool} {quote : String}
-    (h : (quoted s.talk s.latest quote || old && quoted s.talk 0 quote) = true) :
+theorem quoted_some {s : State} {old : Bool} {quote : String} {from_ : Nat}
+    (h : (quoted s.talk from_ quote || old && quoted s.talk 0 quote) = true) :
     ∃ first, quoted s.talk first quote = true := by
   rcases Bool.or_eq_true _ _ |>.mp h with h | h
   · exact ⟨_, h⟩
@@ -286,7 +290,7 @@ theorem takeAll_known (notes : List Note) (s u : State) (known : u.known = s.kno
           have learned : Fine { t with
               known := learn t.known
                 { fact := f.name, value := value, trust := trust, inputs := f.gather t.known,
-                  since := now } } := by
+                  since := now, turn := t.nextId } } := by
             refine ⟨fun k hk => ?_, fine.2⟩
             rcases learn_mem hk with rfl | hk
             · exact .inr ⟨low, noting, plain, rfl, f, mem, rfl, opens, gather_met ready, offered⟩
@@ -458,12 +462,14 @@ theorem suppose_changes (x : Suppose) (s : State) (taking : ∀ n ∈ x.given, T
         · exact refuse_changes _ s
         · dsimp only
           split
-          · exact .refl s
+          · exact .same {}
           · split
-            · exact launch_changes f found _ true s (.inr looks) 
-                (takeAll_known _ s _ rfl rfl taking)
-                (fun _ => looks) fun acts => by simp [looks] at acts
-            · exact refuse_changes _ s
+            · exact .refl s
+            · split
+              · exact launch_changes f found _ true s (.inr looks)
+                  (takeAll_known _ s _ rfl rfl taking)
+                  (fun _ => looks) fun acts => by simp [looks] at acts
+              · exact refuse_changes _ s
 
 /-! ## Moves that need no model -/
 
@@ -675,6 +681,22 @@ theorem perform_changes (m : Move) (s : State) (next : nextMove a s = some m) :
   · refine .then_ (utter_changes _ s ?_) (.same {})
     simp
   · exact .same {}
+
+theorem honour_changes (s : State) : Changes a e 0 s (honour a now s) := by
+  unfold honour
+  cases found : (agenda a s).findSome? _ with
+  | none => exact .refl s
+  | some u =>
+    obtain ⟨t, ht, hm⟩ := List.exists_of_findSome?_eq_some found
+    split at hm
+    · split at hm
+      · cases hm
+        obtain ⟨f, here, clear⟩ := agenda_clear ht
+        unfold perform
+        simp only [here, Option.map_some, Option.getD_some]
+        exact start_changes f (by rw [(Agent.find_mem here).2]; exact here) s clear
+      · cases hm
+    · cases hm
 
 theorem drive_changes (fuel : Nat) (s : State) : Changes a e 0 s (drive a now fuel s) := by
   induction fuel generalizing s with

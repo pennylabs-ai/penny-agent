@@ -15,8 +15,20 @@ namespace Penny
 def bullets (lines : List String) : String :=
   "\n".intercalate (lines.map fun line => "- " ++ line)
 
+/-- Where the words of the model end and its note begins. What comes after it is never said. -/
+def mark : String := "<penny-note>"
+
+/-- A text that the model may read out. If the mark were in it, a faithful reader would end its answer
+there, and what follows would pass for its note. -/
+def unmarked (text : String) : String :=
+  "(penny-note)".intercalate (text.splitOn mark)
+
+/-- One item of a list. Its further lines are indented, so that nothing in it looks like a new part. -/
+def item (text : String) : String :=
+  "\n  ".intercalate ((unmarked text).splitOn "\n")
+
 def section_ (title : String) (lines : List String) : List String :=
-  if lines.isEmpty then [] else [title ++ "\n" ++ bullets lines]
+  if lines.isEmpty then [] else [title ++ "\n" ++ bullets (lines.map item)]
 
 /-- Reference text that anyone may hear. -/
 def Agent.common (a : Agent) : List String :=
@@ -54,9 +66,6 @@ def manners : List String :=
    "Stay in your role. If they want something you cannot do, say so and offer what you can do.",
    "Match their language and their mood. When someone is upset, acknowledge it once and then help."]
 
-/-- Where the words of the model end and its note begins. What comes after it is never said. -/
-def mark : String := "<note>"
-
 /-- What a note can say, in JSON. A note is written behind the words, as text, and not handed in with
 a tool: providers may shorten or hide what a model writes before it calls one. -/
 def Agent.noting (a : Agent) : List String :=
@@ -64,17 +73,20 @@ def Agent.noting (a : Agent) : List String :=
     ["\"facts\": what they told you, picked or corrected in their last message. A list of {\"fact\": its name, \"value\": text, \"quote\": their own words for it, copied exactly, or \"\" if you worked it out yourself}."])
   ++ ["\"asked\": the names of the facts that you have just asked them for. A list."]
   ++ (if a.can.isEmpty then [] else
-    ["\"want\": the name of something they ask for that is not listed yet as what they want.",
-     "\"drop\": the name of something they no longer want."])
+    ["\"want\": the names of what they ask for. A list. Leave out what is listed as what they want already, unless they ask for it again now: to have it first, tried again, or done once more.",
+     "\"drop\": the names of what they no longer want. A list."])
   ++ (if a.notable.isEmpty || a.lookups.isEmpty then [] else
     ["\"suppose\": to compare, by looking something up with other values, without changing what is known. A list of {\"fact\": what to look up, \"given\": the other values, a list like that of facts}."])
   ++ ["\"wait\": true if they asked for a moment."]
   ++ (if a.human then ["\"human\": true if they want a person, or need one."] else [])
   ++ ["\"bye\": true if they are done and you have said goodbye."]
 
+/-- How to write a note. This is the only place that shows the mark. -/
+def writing : String :=
+  "Speak first. Then, if there is anything to note, write " ++ mark ++ " and one JSON object, and nothing after it. Only what comes before " ++ mark ++ " is said to them. It looks like this:\nWhat you say. " ++ mark ++ "{\"asked\": [\"a name\"], \"wait\": true}"
+
 def workings (a : Agent) : List String :=
   ["You talk and take notes. An engine reads your notes, looks things up, does the work and reports back.",
-   "Speak first. Then, if there is anything to note, write " ++ mark ++ " and one JSON object, and nothing after it. Only what comes before " ++ mark ++ " is said to them. It looks like this: What you say. " ++ mark ++ "{\"asked\": [\"a name\"], \"wait\": true}",
    "Note only what the person really said, each with their own words as the quote.",
    "When you ask them for a fact, list it under asked.",
    "Never say that something is done, booked, changed or found unless it is listed under Done or Known.",
@@ -86,6 +98,7 @@ def Agent.system (a : Agent) : String :=
   "\n\n".intercalate
     ([a.role]
       ++ section_ "How you work:" (workings a)
+      ++ [writing]
       ++ (if a.bare then [] else section_ "How you talk:" manners)
       ++ section_ "What a note can contain. Leave out what does not apply:" a.noting
       ++ section_ "Guidance:" a.guidance
@@ -133,7 +146,7 @@ def Todo.describe (a : Agent) (t : Todo) : Option String :=
     some ("You still need " ++ a.aboutOf fact
       ++ ". You cannot note it: the application supplies it. If that takes something from them, ask them to do it.")
   | .fix fact reason =>
-    some (a.aboutOf fact ++ " did not work out: " ++ reason ++ ". Check the details with them.")
+    some (a.aboutOf fact ++ " did not work out: " ++ reason ++ ". Check the details with them, or note want again if they ask to have it tried once more.")
   | .busy fact => if a.isConfirm fact then none else some (a.aboutOf fact ++ " is on its way.")
   | .stuck fact reason => some (a.aboutOf fact ++ " is not possible: " ++ reason ++ ".")
   | .start _ => none
@@ -148,12 +161,16 @@ def questionLines (a : Agent) (s : State) : List String :=
   match s.question with
   | none => []
   | some q =>
+    let last := ((a.find q.fact).map fun f => wornLine f s).getD false
+    let next := if last then
+        "This was the third time, so the engine will not ask again by itself. If they still want it, note want, and it does."
+      else "The engine repeats its question."
     ["The engine asked them: \"" ++ q.text ++ "\"",
      if !q.replied s then "They have not answered yet."
      else if a.wantsButton q.fact then
-       "Only the button or key for it counts as a yes. If they agreed in words, ask them to use it. The engine repeats its question."
+       "Only the button or key for it counts as a yes. If they agreed in words, ask them to use it. " ++ next
      else
-       "Whether they agreed is read separately. If they did, the engine goes ahead and you are not heard. So never say that it is done. If they said something else, respond to that; the engine repeats its question."]
+       "Whether they agreed is read separately. If they did, the engine goes ahead and you are not heard. So never say that it is done. If they said something else, respond to that. " ++ next]
 
 /-- What we have stopped asking about. -/
 def shelvedLines (a : Agent) (s : State) : List String :=
@@ -171,7 +188,6 @@ def turnLines (s : State) : List String :=
   if s.lull then
     if s.leaving then ["They have been silent for too long. Say goodbye in one sentence."]
     else ["They have been silent for a while. Check in with one short sentence."]
-  else if s.unread then []
   else
     match s.talk.getLast? with
     | none => []
@@ -179,6 +195,10 @@ def turnLines (s : State) : List String :=
       if t.who == .person then []
       else if t.hearing == .cut then
         ["A noise interrupted you, and they have not said anything. Finish what you were saying."]
+      else if s.unread then
+        if (s.talk.reverse.takeWhile fun x => x.who == .agent).any fun x => x.own then
+          ["Your answer broke off. Go on from there, without repeating what they have heard, and note what they told you."]
+        else []
       else
         ["They have not said anything since you last spoke. Tell them what is new here, without repeating yourself. If you have already asked for what is missing, do not ask again, but list it under asked. If they told you something that is not noted yet, note it now. If there is nothing to add, say nothing."]
 
@@ -208,11 +228,12 @@ def situation (a : Agent) (s : State) : String :=
       -- Its earlier answers are shown without their notes, so it might think that there were none.
       ++ ["Write what you say. If there is anything to note, end with " ++ mark ++ " and the JSON."])
 
-def message (t : Turn) : Message :=
+def message (hidden : List Nat) (t : Turn) : Message :=
   { who := t.who
-    text := match t.hearing with
-      | .cut => t.text ++ " … [interrupted]"
-      | _ => t.text }
+    text := if hidden.contains t.id then "[left out]" else
+      match t.hearing with
+      | .cut => unmarked t.text ++ " … [interrupted]"
+      | _ => unmarked t.text }
 
 /-- The question that their latest words may answer, if they did not have to press a button. -/
 def answered (a : Agent) (s : State) : Option Question :=
@@ -227,7 +248,7 @@ def Question.exchange (q : Question) (s : State) : Exchange :=
 
 def brief (a : Agent) (s : State) : Prompt :=
   { system := a.system
-    messages := s.talk.map message
+    messages := s.talk.map (message s.hidden)
     situation := situation a s }
 
 end Penny

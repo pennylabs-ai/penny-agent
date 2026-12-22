@@ -121,6 +121,8 @@ solution, in new words. Nothing outlives the values it was made from.
 
 A `pick` is an exception for its own list: when that is looked up again, what they said before may still pick from the
 new one. If a choice should not carry over, say what it belongs to: `pick("which visit", { visits }, { needs: { patient } })`.
+And once an act has used a choice, it is used up together with the list, unless the act says that it leaves the list as
+it was: see `changes` [below](#acts).
 
 ## Identity and secrets
 
@@ -198,12 +200,15 @@ const cancel = act("cancel a visit", {
 - An act that returns nothing is done. `null`, `false` and `no("…")` mean that it was not.
 - `key` is different for every start. Hand it to whatever does the work as an idempotency key.
 - `changes` names the lookups that are out of date afterwards. Without it, all of them are looked up again, except
-  secret ones.
+  secret ones. If the act used a choice from one of them, that choice is gone as well: whoever has cancelled a visit has
+  to say which one to cancel next. An act that comes before the main one, such as a deposit before a rental, should not
+  take their choice away. Give it `changes: []`, or name only what it does change.
 - `tries` and `limit` work as for a lookup.
 
 If an act throws, or takes longer than `limit`, nobody knows whether it happened. The engine does not start it again in
 this conversation, unless your code still answers with a no, and the model tells them. To say that it certainly did not
-happen, use `no("…")`.
+happen, use `no("…")`. After a no it is not tried again by itself, but it is if they change something or ask for it, as
+often as `tries` allows.
 
 A yes counts for the values in the question. If one of them changes before the act has started, the question is put
 again. If they answer with something else ("is there a fee?"), the model answers, and then the question is put again. It
@@ -382,13 +387,23 @@ export const quick = new Conversation(receptionist, { model, reader, output: voi
 the reply, and nothing else. A small, fast model keeps people from waiting. Try it on your own confirmations first, since
 a spoken yes rests on it.
 
+Each of the two uses the official SDK of its provider, which you install yourself: `@anthropic-ai/sdk` for
+`penny-agent/claude`, `openai` for `penny-agent/openai`.
+
 `claude()` uses the Messages API with low effort, because people are waiting. The part of the prompt that does not change
-is cached. If a safety check declines a request, the API falls back to another model within the same call. Claude Opus
-5.6 needs an organization with 30-day data retention; name another model if yours has none.
+is cached. If a safety check declines a request, the API tries another model within the same call, though [not for every
+model](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) and every
+kind of request. Where that does not help, `fallback` is said, and the conversation goes on without the words that were
+declined. Claude Opus 5.6 needs an organization with 30-day data retention; name another model if yours has none.
+
+`openai()` leaves out what a model thinks in front of its answer between `<think>` tags, as some open models do. If yours
+shows its thoughts in another way, turn that off with your provider, or they are read aloud.
 
 For anything else, implement `Model`. It has two methods. `reply` streams `text`, then `spoken` as soon as it is certain
-that no more words will come, and then at most one `note`. The prompt asks for the note as JSON behind the mark `<note>`,
-and `chunksOf` turns a stream of such text into these pieces. `read` returns `"yes"`, `"no"` or `"other"`.
+that no more words will come, and then at most one `note`. The prompt asks for the note as JSON behind the mark
+`<penny-note>`, and `chunksOf` turns a stream of such text into these pieces. If the answer breaks off, throw an error, so
+that it can be finished, and throw `Declined` if the provider declines to answer. `read` returns `"yes"`, `"no"` or
+`"other"`.
 
 ## Testing
 

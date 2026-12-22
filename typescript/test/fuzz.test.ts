@@ -238,8 +238,8 @@ class World {
     const lookups = a.facts.filter((f) => core.factWork(f) !== null);
     return core.makeNotes({
       facts: [...open, ...odd].map((f) => this.note(f)),
-      want: r.chance(0.6) && a.can.length > 0 ? r.one(a.can) : null,
-      drop: r.chance(0.05) && a.can.length > 0 ? r.one(a.can) : null,
+      want: a.can.filter(() => r.chance(0.6 / a.can.length)),
+      drop: a.can.filter(() => r.chance(0.05 / a.can.length)),
       asked: r.chance(0.5) ? core.missing(a, this.s) : [],
       suppose: r.chance(0.1) && lookups.length > 0 ? [{ fact: r.one(lookups).name, given: a.facts.filter(core.factOpen).map((f) => this.note(f)) }] : [],
       wait: r.chance(0.05),
@@ -261,7 +261,7 @@ class World {
     // The host reports how the reply was read before it reports the end, one way or another.
     if (exchange) this.step({ kind: "read", call, reading: r.one(["yes", "no", "other"]) });
     this.calls.delete(call);
-    if (r.chance(0.12)) return this.step({ kind: "lost", call });
+    if (r.chance(0.12)) return this.step({ kind: "lost", call, declined: r.chance(0.2) });
     this.step({ kind: "thought", call });
   }
 

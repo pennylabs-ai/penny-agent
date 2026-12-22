@@ -15,6 +15,10 @@ export const lower = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLower
 /** `hay` contains `needle`. Unlike with `includes`, nothing contains the empty text. */
 export const has = (hay: string, needle: string): boolean => needle !== "" && hay.includes(needle);
 
+/** Cuts a text at every `mark`. An empty mark is found nowhere. */
+export const split = (text: string, mark: string): readonly string[] =>
+  mark === "" ? [text] : text.split(mark);
+
 export const mapSome = <A, B>(a: A | null, f: (a: A) => B | null): B | null =>
   a === null ? null : f(a);
 

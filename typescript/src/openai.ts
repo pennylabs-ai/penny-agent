@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import type * as core from "./core.ts";
-import { chunksOf, type Model, readingOf, readingPrompt } from "./model.ts";
+import { chunksOf, Declined, type Model, readingOf, readingPrompt, turnsOf, withoutThoughts } from "./model.ts";
 
 export interface OpenAiOptions {
   readonly model: string;
@@ -23,11 +23,13 @@ export function openai({ model, client = new OpenAI(), extra = {} }: OpenAiOptio
       if (choice?.delta.content) yield choice.delta.content;
       reason = choice?.finish_reason ?? reason;
     }
-    if (reason === "content_filter") throw new Error("the model declined to answer");
+    if (reason === "content_filter") throw new Declined();
+    if (reason === "length") throw new Error("the answer was cut off at the limit for tokens");
+    if (reason === null) throw new Error("the answer broke off");
   };
   return {
     reply({ prompt }, signal) {
-      return chunksOf(words(prompt, signal));
+      return chunksOf(withoutThoughts(words(prompt, signal)));
     },
 
     async read(exchange: core.Exchange, signal: AbortSignal): Promise<core.Reading> {
@@ -40,13 +42,9 @@ export function openai({ model, client = new OpenAI(), extra = {} }: OpenAiOptio
   };
 }
 
-function messagesOf({ system, messages, situation }: core.Prompt): OpenAI.ChatCompletionMessageParam[] {
+function messagesOf(prompt: core.Prompt): OpenAI.ChatCompletionMessageParam[] {
   return [
-    { role: "system", content: system },
-    ...messages.map(({ who, text }): OpenAI.ChatCompletionMessageParam => ({
-      role: who === "person" ? "user" : "assistant",
-      content: text,
-    })),
-    { role: "user", content: situation },
+    { role: "system", content: prompt.system },
+    ...turnsOf(prompt).map(({ role, texts }) => ({ role, content: texts.join("\n\n") })),
   ];
 }

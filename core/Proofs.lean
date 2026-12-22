@@ -65,7 +65,7 @@ def four : Value := { data := "4", text := "four", number := some 40000 }
 /-- They ask for a table for four, hear the question, and reply. The reply is read as `reading`. -/
 def conversation (reading : Reading) : List (Time × Event) :=
   [.said "A table for four, please." "a table for four please" none,
-   .noted 2 { facts := [{ fact := "guests", value := four, quote := "four" }], want := some "book" },
+   .noted 2 { facts := [{ fact := "guests", value := four, quote := "four" }], want := ["book"] },
    .thought 2, .heard 3, .said "Go on then." "go on then" none, .read 5 reading,
    .noted 5 {}, .thought 5].map fun e => (0, e)
 
